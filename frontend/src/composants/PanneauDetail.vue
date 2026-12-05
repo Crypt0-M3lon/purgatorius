@@ -3,7 +3,6 @@
 // chasse fixe, repartition par annee (barres neutres, annee choisie en
 // accent), principaux expediteurs, pieces jointes.
 import { computed, ref, watch } from 'vue';
-import { BrowserOpenURL } from '../../wailsjs/runtime/runtime';
 import { t } from '../i18n.js';
 import { fmtNombre, fmtTaille } from '../format.js';
 import IconePurgatoire from './IconePurgatoire.vue';
@@ -37,12 +36,6 @@ const piecesTete = computed(() => (props.detail?.pieces || []).slice(0, 3));
 
 function an(s) { return s ? new Date(s * 1000).getFullYear() : ''; }
 function date(s) { return s ? new Date(s * 1000).toLocaleDateString() : ''; }
-
-function ouvrirDansGmail() {
-  const m = props.detail?.message;
-  if (!m) return;
-  BrowserOpenURL('https://mail.google.com/mail/?authuser=' + encodeURIComponent(props.adresse) + '#all/' + m.gmMsgId);
-}
 </script>
 
 <template>
@@ -66,10 +59,8 @@ function ouvrirDansGmail() {
           <div v-if="detail.message.destinataires?.length"><dt>{{ t('detail.a') }}</dt><dd>{{ detail.message.destinataires.slice(0, 3).join(', ') }}<template v-if="detail.message.destinataires.length > 3"> {{ t('detail.etAutres', { n: detail.message.destinataires.length - 3 }) }}</template></dd></div>
           <div><dt>{{ t('detail.boite') }}</dt><dd>{{ t('boite.' + detail.message.boite) }}</dd></div>
           <div><dt>{{ t('detail.date') }}</dt><dd class="mono">{{ date(detail.message.date) }}</dd></div>
-          <div><dt>{{ t('detail.categorie') }}</dt><dd>{{ t('categorie.' + detail.message.categorie) }}</dd></div>
-          <div v-if="detail.message.libelles?.length"><dt>{{ t('detail.libelles') }}</dt><dd>{{ detail.message.libelles.join(', ') }}</dd></div>
+          <div><dt>{{ t('detail.dossier') }}</dt><dd>{{ detail.message.dossier }}</dd></div>
         </dl>
-        <button type="button" class="btn btn-secondaire" @click="ouvrirDansGmail">{{ t('detail.ouvrirGmail') }}</button>
       </section>
 
       <section v-if="!detail.message && annees.length > 1" class="annees">

@@ -45,7 +45,7 @@ export function SupprimerCompte(arg1:string):Promise<void>;
 
 export function SynchroEnCours(arg1:string):Promise<boolean>;
 
-export function TesterConnexion(arg1:string,arg2:string):Promise<app.ResultatTest>;
+export function TesterConnexion(arg1:app.Connexion):Promise<app.ResultatTest>;
 
 export function Version():Promise<string>;
 

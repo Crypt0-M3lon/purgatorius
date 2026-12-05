@@ -28,8 +28,8 @@ func TestCodeErreur(t *testing.T) {
 	cas := map[error]string{
 		nil:              "",
 		context.Canceled: ErreurAnnulee,
-		fmt.Errorf("x : %w", imap.ErrAuthentification):      ErreurAuthentification,
-		ErrTousLesMessagesAbsent:                            ErreurTousAbsent,
+		fmt.Errorf("x : %w", imap.ErrAuthentification): ErreurAuthentification,
+		ErrAucunDossier: ErreurAucunDossier,
 		&net.OpError{Op: "dial", Err: errors.New("refuse")}: ErreurReseau,
 		errors.New("autre chose"):                           ErreurAutre,
 	}
@@ -42,11 +42,10 @@ func TestCodeErreur(t *testing.T) {
 
 func TestDuLot(t *testing.T) {
 	msgs := []imap.Message{
-		{UID: 5, GmMsgID: 105},
-		{UID: 8, GmMsgID: 108}, // hors lot
-		{UID: 6, GmMsgID: 0},   // identifiant Gmail nul
-		{UID: 5, GmMsgID: 105}, // doublon
-		{UID: 7, GmMsgID: 107},
+		{UID: 5},
+		{UID: 8}, // hors lot
+		{UID: 5}, // doublon
+		{UID: 7},
 	}
 	got := DuLot([]uint32{5, 6, 7}, msgs)
 	if len(got) != 2 || got[0].UID != 5 || got[1].UID != 7 {

@@ -1,12 +1,11 @@
 import { t } from './i18n.js';
 import { fmtTaille } from './format.js';
 
-export const AXES = ['domaine', 'expediteur', 'destinataire', 'titre', 'boite', 'categorie', 'annee', 'mois', 'tranche'];
+export const AXES = ['dossier', 'domaine', 'expediteur', 'destinataire', 'titre', 'boite', 'annee', 'mois', 'tranche'];
 
 // Libelle affiche d'une valeur d'axe.
 export function libelleValeur(axe, noeud) {
   if (noeud.autres) return t('carte.autres', { n: noeud.autres });
-  if (axe === 'categorie') return t('categorie.' + noeud.cle);
   if (axe === 'tranche') return t('tranche.' + noeud.cle);
   if (axe === 'boite') return t('boite.' + noeud.cle);
   if (axe === 'destinataire' && !noeud.cle) return t('carte.sansDestinataire');

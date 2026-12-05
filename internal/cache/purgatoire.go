@@ -2,7 +2,7 @@ package cache
 
 // Purgatoire : messages mis de cote pour la corbeille. Tant qu'ils y sont, ils
 // disparaissent de la carte et de la liste (voir clause) ; rien ne part chez
-// Gmail avant la mise a la corbeille, decidee depuis la revue du Purgatoire
+// le serveur avant la mise a la corbeille, decidee depuis la revue du Purgatoire
 // (synchro.MettreALaCorbeille). Table purg.purgatoire, dans une base a part
 // rattachee au cache (voir OuvrirChemins).
 
@@ -13,10 +13,10 @@ import (
 )
 
 // horsPurgatoire : condition (alias m) qui ecarte les messages du Purgatoire.
-const horsPurgatoire = "m.gm_msgid NOT IN (SELECT gm_msgid FROM purg.purgatoire)"
+const horsPurgatoire = "m.ident NOT IN (SELECT ident FROM purg.purgatoire)"
 
 // dansPurgatoire : l'inverse, pour la revue du Purgatoire.
-const dansPurgatoire = "m.gm_msgid IN (SELECT gm_msgid FROM purg.purgatoire)"
+const dansPurgatoire = "m.ident IN (SELECT ident FROM purg.purgatoire)"
 
 // RequeteBloc : un bloc entier de la carte (chemin jusqu'au bloc), sous les
 // filtres globaux. Nombre et Taille : ce que la carte affichait pour ce bloc
@@ -53,10 +53,9 @@ type EtatPurgatoire struct {
 // lotSQL : parametres par requete au plus (limite de SQLite : 32766).
 const lotSQL = 500
 
-// EnvoyerPurgatoire met les messages designes au Purgatoire. Les UID inconnus
-// sont ignores, comme un message sans X-GM-MSGID (0) : il ne pourrait pas etre
-// retrouve sans ambiguite chez Gmail. Le lot renvoye ne compte que les
-// messages retenus.
+// EnvoyerPurgatoire met les messages designes (identifiants locaux) au
+// Purgatoire. Les identifiants inconnus sont ignores. Le lot renvoye ne
+// compte que les messages retenus.
 func (c *Cache) EnvoyerPurgatoire(uids []uint32) (Lot, error) {
 	tx, err := c.db.Begin()
 	if err != nil {
@@ -77,10 +76,10 @@ func envoyer(tx *sql.Tx, uids []uint32) (Lot, error) {
 	for debut := 0; debut < len(uids); debut += lotSQL {
 		part := uids[debut:min(debut+lotSQL, len(uids))]
 		marques, params := enParametres(part)
-		if err := ajouterLot(&lot, tx, "SELECT m.uid, m.taille FROM messages m WHERE m.uid IN ("+marques+") AND m.gm_msgid <> 0 AND "+horsPurgatoire, params...); err != nil {
+		if err := ajouterLot(&lot, tx, "SELECT m.uid, m.taille FROM messages m WHERE m.uid IN ("+marques+") AND "+horsPurgatoire, params...); err != nil {
 			return lot, err
 		}
-		if _, err := tx.Exec("INSERT OR IGNORE INTO purg.purgatoire(gm_msgid, ajoute) SELECT gm_msgid, ? FROM messages WHERE uid IN ("+marques+") AND gm_msgid <> 0",
+		if _, err := tx.Exec("INSERT OR IGNORE INTO purg.purgatoire(ident, ajoute) SELECT ident, ? FROM messages WHERE uid IN ("+marques+")",
 			append([]any{maintenant}, params...)...); err != nil {
 			return lot, err
 		}
@@ -132,7 +131,7 @@ func (c *Cache) RetirerPurgatoire(uids []uint32) (Lot, error) {
 		if err := ajouterLot(&lot, tx, "SELECT m.uid, m.taille FROM messages m WHERE m.uid IN ("+marques+") AND "+dansPurgatoire, params...); err != nil {
 			return lot, err
 		}
-		if _, err := tx.Exec("DELETE FROM purg.purgatoire WHERE gm_msgid IN (SELECT gm_msgid FROM messages WHERE uid IN ("+marques+"))", params...); err != nil {
+		if _, err := tx.Exec("DELETE FROM purg.purgatoire WHERE ident IN (SELECT ident FROM messages WHERE uid IN ("+marques+"))", params...); err != nil {
 			return lot, err
 		}
 	}
@@ -140,7 +139,7 @@ func (c *Cache) RetirerPurgatoire(uids []uint32) (Lot, error) {
 	return lot, tx.Commit()
 }
 
-// ViderPurgatoire retire tout le Purgatoire (rien ne part chez Gmail).
+// ViderPurgatoire retire tout le Purgatoire (rien ne part sur le serveur).
 func (c *Cache) ViderPurgatoire() (Lot, error) {
 	lot := Lot{UIDs: []uint32{}}
 	tx, err := c.db.Begin()
@@ -182,20 +181,21 @@ func ajouterLot(lot *Lot, tx *sql.Tx, requete string, params ...any) error {
 func (c *Cache) EtatDuPurgatoire() (EtatPurgatoire, error) {
 	var e EtatPurgatoire
 	err := c.db.QueryRow(`SELECT COUNT(*), COALESCE(SUM(m.taille), 0),
-		COALESCE(SUM(p.gm_msgid IS NOT NULL), 0),
-		COALESCE(SUM(CASE WHEN p.gm_msgid IS NOT NULL THEN m.taille ELSE 0 END), 0),
-		COALESCE(SUM(CASE WHEN p.gm_msgid IS NOT NULL THEN m.pj_taille ELSE 0 END), 0),
-		COALESCE(SUM(p.gm_msgid IS NOT NULL AND m.lu = 0), 0)
-		FROM messages m LEFT JOIN purg.purgatoire p ON p.gm_msgid = m.gm_msgid`).Scan(&e.TotalNombre, &e.TotalTaille, &e.Nombre, &e.Taille, &e.PJ, &e.NonLus)
+		COALESCE(SUM(p.ident IS NOT NULL), 0),
+		COALESCE(SUM(CASE WHEN p.ident IS NOT NULL THEN m.taille ELSE 0 END), 0),
+		COALESCE(SUM(CASE WHEN p.ident IS NOT NULL THEN m.pj_taille ELSE 0 END), 0),
+		COALESCE(SUM(p.ident IS NOT NULL AND m.lu = 0), 0)
+		FROM messages m LEFT JOIN purg.purgatoire p ON p.ident = m.ident`).Scan(&e.TotalNombre, &e.TotalTaille, &e.Nombre, &e.Taille, &e.PJ, &e.NonLus)
 	return e, err
 }
 
 // NettoyerPurgatoire retire du Purgatoire les messages qui ne sont plus dans
-// la boite (supprimes depuis dans Gmail). A n'appeler qu'apres une synchro
+// la boite (supprimes depuis sur le serveur, ou dont la place a change :
+// UIDVALIDITY nouvelle, dossier renomme). A n'appeler qu'apres une synchro
 // complete : apres un vidage du cache, les messages pas encore relus
 // passeraient pour disparus.
 func (c *Cache) NettoyerPurgatoire() (int64, error) {
-	r, err := c.db.Exec("DELETE FROM purg.purgatoire WHERE gm_msgid NOT IN (SELECT gm_msgid FROM messages)")
+	r, err := c.db.Exec("DELETE FROM purg.purgatoire WHERE ident NOT IN (SELECT ident FROM messages)")
 	if err != nil {
 		return 0, err
 	}
@@ -210,18 +210,21 @@ func enParametres(uids []uint32) (string, []any) {
 	return strings.TrimSuffix(strings.Repeat("?,", len(uids)), ","), params
 }
 
-// Cible : un message du Purgatoire a mettre a la corbeille. L'UID n'est qu'un
-// candidat, a verifier dans la session IMAP par son X-GM-MSGID.
+// Cible : un message du Purgatoire a mettre a la corbeille, et sa place sur
+// le serveur. La place est verifiee dans la session IMAP (UIDVALIDITY du
+// dossier, taille du message) avant tout deplacement.
 type Cible struct {
-	UID     uint32
-	GmMsgID uint64
+	Ident   uint64
+	Dossier string
+	UID     uint32 // UID serveur dans Dossier
 	Taille  int64
 }
 
 // CiblesCorbeille : les messages du Purgatoire presents dans le cache, soit
-// exactement ce que la revue affiche (et EtatDuPurgatoire compte).
+// exactement ce que la revue affiche (et EtatDuPurgatoire compte), tries par
+// dossier puis UID.
 func (c *Cache) CiblesCorbeille() ([]Cible, error) {
-	rows, err := c.db.Query("SELECT m.uid, m.gm_msgid, m.taille FROM messages m WHERE m.gm_msgid <> 0 AND " + dansPurgatoire + " ORDER BY m.uid")
+	rows, err := c.db.Query("SELECT m.ident, m.dossier, m.uid_imap, m.taille FROM messages m WHERE " + dansPurgatoire + " ORDER BY m.dossier, m.uid_imap")
 	if err != nil {
 		return nil, err
 	}
@@ -229,34 +232,36 @@ func (c *Cache) CiblesCorbeille() ([]Cible, error) {
 	var out []Cible
 	for rows.Next() {
 		var x Cible
-		if err := rows.Scan(&x.UID, &x.GmMsgID, &x.Taille); err != nil {
+		var id int64
+		if err := rows.Scan(&id, &x.Dossier, &x.UID, &x.Taille); err != nil {
 			return nil, err
 		}
+		x.Ident = uint64(id)
 		out = append(out, x)
 	}
 	return out, rows.Err()
 }
 
 // SortirDeLaBoite retire du cache et du Purgatoire les messages designes par
-// leur X-GM-MSGID : ils ont ete mis a la corbeille de Gmail (ou n'etaient
-// deja plus dans « Tous les messages »). Une seule transaction.
-func (c *Cache) SortirDeLaBoite(gms []uint64) error {
+// leur identifiant stable : ils ont ete mis a la corbeille (ou n'etaient deja
+// plus a leur place). Une seule transaction.
+func (c *Cache) SortirDeLaBoite(idents []uint64) error {
 	tx, err := c.db.Begin()
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	for debut := 0; debut < len(gms); debut += lotSQL {
-		part := gms[debut:min(debut+lotSQL, len(gms))]
+	for debut := 0; debut < len(idents); debut += lotSQL {
+		part := idents[debut:min(debut+lotSQL, len(idents))]
 		params := make([]any, len(part))
 		for i, g := range part {
 			params[i] = int64(g)
 		}
 		marques := strings.TrimSuffix(strings.Repeat("?,", len(part)), ",")
-		if _, err := tx.Exec("DELETE FROM purg.purgatoire WHERE gm_msgid IN ("+marques+")", params...); err != nil {
+		if _, err := tx.Exec("DELETE FROM purg.purgatoire WHERE ident IN ("+marques+")", params...); err != nil {
 			return err
 		}
-		if _, err := tx.Exec("DELETE FROM messages WHERE gm_msgid IN ("+marques+")", params...); err != nil {
+		if _, err := tx.Exec("DELETE FROM messages WHERE ident IN ("+marques+")", params...); err != nil {
 			return err
 		}
 	}

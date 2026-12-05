@@ -1,7 +1,8 @@
-// Package imaptest est un faux serveur Gmail pour les tests : une boite en
-// memoire (« Tous les messages »), qui repond aux commandes du client imap
-// sur une connexion net.Pipe et enregistre chaque commande recue. Importe
-// seulement par des tests : il n'entre pas dans l'application.
+// Package imaptest est un faux serveur IMAP pour les tests : des dossiers en
+// memoire (INBOX, dossiers supplementaires, corbeille), qui repondent aux
+// commandes du client imap sur une connexion net.Pipe et enregistrent chaque
+// commande recue. Importe seulement par des tests : il n'entre pas dans
+// l'application.
 package imaptest
 
 import (
@@ -19,26 +20,41 @@ import (
 	"github.com/louis49/purgatorius/internal/imap"
 )
 
-// Message : un message de la fausse boite.
+// Message : un message d'un dossier.
 type Message struct {
-	UID      uint32
-	GmMsgID  uint64
-	Taille   int64
-	Date     time.Time
-	Lu       bool
-	Libelles []string // "\\Inbox", "\\Sent", libelles perso
-	De       string   // ex. "Nom <a@x.example>"
-	Objet    string
-	ModSeq   uint64 // derniere modification (CONDSTORE)
+	UID       uint32
+	Taille    int64
+	Date      time.Time
+	Lu        bool
+	Brouillon bool   // drapeau \Draft
+	De        string // ex. "Nom <a@x.example>"
+	Objet     string
+	ModSeq    uint64 // derniere modification (CONDSTORE)
+	supprime  bool   // drapeau \Deleted (repli sans MOVE)
 }
 
-// Boite : etat de la fausse boite et reglages du serveur.
-type Boite struct {
-	mu          sync.Mutex
+// Dossier : un dossier supplementaire (en plus d'INBOX et de la corbeille).
+type Dossier struct {
+	Nom         string
+	Attributs   []string // ex. `\Sent` ; ignores si la boite est SansSpecialUse
 	UIDValidity uint32
 	Messages    []Message
-	// Categories : requete X-GM-RAW (ex. "category:promotions") -> UID.
-	Categories map[string][]uint32
+}
+
+// Boite : etat du faux serveur et reglages.
+type Boite struct {
+	mu sync.Mutex
+	// UIDValidity et Messages : ceux d'INBOX.
+	UIDValidity uint32
+	Messages    []Message
+	// Dossiers : dossiers supplementaires, listes dans cet ordre apres INBOX.
+	Dossiers []*Dossier
+	// Corbeille : messages deplaces vers la corbeille (dossier NomCorbeille).
+	Corbeille []Message
+	// SansSpecialUse : ni capacite SPECIAL-USE ni attributs \Sent, \Trash...
+	SansSpecialUse bool
+	// SansMove : pas de capacite MOVE (repli COPY + STORE + UID EXPUNGE).
+	SansMove bool
 	// CoupureApres : coupe la connexion au debut du n-ieme UID FETCH complet
 	// (1 = le premier) ; 0 : jamais. Simule une synchro interrompue.
 	CoupureApres int
@@ -47,22 +63,23 @@ type Boite struct {
 	Intrus string
 	// MotDePasse : si non vide, LOGIN n'accepte que lui (sinon tout).
 	MotDePasse string
-	// Lenteur : attente avant de repondre a chaque UID FETCH complet (une
-	// synchro qu'on peut interrompre en cours de lot).
+	// Lenteur : attente avant de repondre a chaque UID FETCH complet.
 	Lenteur time.Duration
 	// Omis : UID annonces par SEARCH mais absents des reponses aux UID FETCH
-	// complets (lot incomplet, accepte avec OK).
+	// complets (lot incomplet, accepte avec OK), dans tout dossier.
 	Omis map[uint32]bool
-	// Corbeille : messages deplaces (UID MOVE) vers la corbeille.
-	Corbeille []Message
 	// CoupureMoveApres : coupe la connexion au n-ieme UID MOVE (1 = le
 	// premier), sans rien deplacer ; 0 : jamais.
 	CoupureMoveApres int
 	moves            int
 
+	selection string
 	fetchs    int
 	commandes []string
 }
+
+// NomCorbeille : nom du dossier corbeille annonce par LIST.
+const NomCorbeille = "Trash"
 
 // Commandes : commandes recues (sans etiquette), dans l'ordre.
 func (b *Boite) Commandes() []string {
@@ -71,19 +88,45 @@ func (b *Boite) Commandes() []string {
 	return append([]string(nil), b.commandes...)
 }
 
-// OublierCommandes efface les commandes recues (par exemple avant de
-// verifier qu'une synchro, apres une mise a la corbeille, est en lecture
-// seule).
+// OublierCommandes efface les commandes recues.
 func (b *Boite) OublierCommandes() {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.commandes = nil
 }
 
-// HighestModSeq : plus grand ModSeq de la boite.
-func (b *Boite) HighestModSeq() uint64 {
+// dossier renvoie les messages et l'UIDVALIDITY d'un dossier (nil si
+// inconnu).
+func (b *Boite) dossier(nom string) (*[]Message, *uint32) {
+	switch nom {
+	case "INBOX":
+		return &b.Messages, &b.UIDValidity
+	case NomCorbeille:
+		var v uint32 = 7
+		return &b.Corbeille, &v
+	}
+	for _, d := range b.Dossiers {
+		if d.Nom == nom {
+			return &d.Messages, &d.UIDValidity
+		}
+	}
+	return nil, nil
+}
+
+// DansDossier renvoie une copie des messages d'un dossier.
+func (b *Boite) DansDossier(nom string) []Message {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	msgs, _ := b.dossier(nom)
+	if msgs == nil {
+		return nil
+	}
+	return append([]Message(nil), (*msgs)...)
+}
+
+func plusGrandModSeq(msgs []Message) uint64 {
 	var m uint64 = 1
-	for _, x := range b.Messages {
+	for _, x := range msgs {
 		if x.ModSeq > m {
 			m = x.ModSeq
 		}
@@ -91,16 +134,23 @@ func (b *Boite) HighestModSeq() uint64 {
 	return m
 }
 
-// Modifier change un message (drapeaux, libelles) et avance son ModSeq,
-// comme une action de l'utilisateur dans Gmail.
-func (b *Boite) Modifier(uid uint32, f func(*Message)) {
+// HighestModSeq : plus grand ModSeq d'INBOX.
+func (b *Boite) HighestModSeq() uint64 { return plusGrandModSeq(b.Messages) }
+
+// Modifier change un message d'INBOX (drapeaux) et avance son ModSeq.
+func (b *Boite) Modifier(uid uint32, f func(*Message)) { b.ModifierDans("INBOX", uid, f) }
+
+// ModifierDans change un message d'un dossier et avance son ModSeq, comme
+// une action de l'utilisateur dans un autre client.
+func (b *Boite) ModifierDans(dossier string, uid uint32, f func(*Message)) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	h := b.HighestModSeq()
-	for i := range b.Messages {
-		if b.Messages[i].UID == uid {
-			f(&b.Messages[i])
-			b.Messages[i].ModSeq = h + 1
+	msgs, _ := b.dossier(dossier)
+	h := plusGrandModSeq(*msgs)
+	for i := range *msgs {
+		if (*msgs)[i].UID == uid {
+			f(&(*msgs)[i])
+			(*msgs)[i].ModSeq = h + 1
 		}
 	}
 }
@@ -154,24 +204,24 @@ func verbe(cmd string) string {
 }
 
 var (
-	reFetchComplet = regexp.MustCompile(`^UID FETCH (\S+) \(UID RFC822\.SIZE`)
-	reChangements  = regexp.MustCompile(`^UID FETCH 1:\* \(UID FLAGS X-GM-LABELS\) \(CHANGEDSINCE (\d+)\)$`)
-	reRaw          = regexp.MustCompile(`^UID SEARCH X-GM-RAW "(.*)"$`)
+	reTailles      = regexp.MustCompile(`^UID FETCH (\S+) \(UID RFC822\.SIZE\)$`)
+	reFetchComplet = regexp.MustCompile(`^UID FETCH (\S+) \(UID RFC822\.SIZE `)
+	reChangements  = regexp.MustCompile(`^UID FETCH 1:\* \(UID FLAGS\) \(CHANGEDSINCE (\d+)\)$`)
 	reLogin        = regexp.MustCompile(`^LOGIN "[^"]*" "(.*)"$`)
-	reGmMsgIDs     = regexp.MustCompile(`^UID FETCH (\S+) \(UID X-GM-MSGID\)$`)
-	reChercherGm   = regexp.MustCompile(`^UID SEARCH X-GM-MSGID (\d+)$`)
+	reOuvrir       = regexp.MustCompile(`^(?:SELECT|EXAMINE) "(.*?)"`)
+	reStatus       = regexp.MustCompile(`^STATUS "(.*)" \(MESSAGES\)$`)
 	reDeplacer     = regexp.MustCompile(`^UID MOVE (\S+) "(.*)"$`)
+	reCopier       = regexp.MustCompile(`^UID COPY (\S+) "(.*)"$`)
+	reSupprimer    = regexp.MustCompile(`^UID STORE (\S+) \+FLAGS\.SILENT \(\\Deleted\)$`)
+	reExpunge      = regexp.MustCompile(`^UID EXPUNGE (\S+)$`)
 )
-
-// NomCorbeille : nom du dossier \Trash annonce par LIST.
-const NomCorbeille = "[Gmail]/Corbeille"
 
 func (b *Boite) servir(conn net.Conn) {
 	defer conn.Close()
 	r := bufio.NewReader(conn)
 	w := bufio.NewWriter(conn)
 	ecrire := func(s string) { w.WriteString(s); w.Flush() }
-	ecrire("* OK Gimap ready\r\n")
+	ecrire("* OK Dovecot ready.\r\n")
 	for {
 		ligne, err := r.ReadString('\n')
 		if err != nil {
@@ -195,44 +245,85 @@ func (b *Boite) servir(conn net.Conn) {
 	}
 }
 
+func (b *Boite) ligneList(nom string, attributs ...string) string {
+	if b.SansSpecialUse {
+		attributs = nil
+	}
+	return "* LIST (" + strings.Join(append([]string{`\HasNoChildren`}, attributs...), " ") + ") \"/\" \"" + nom + "\"\r\n"
+}
+
 // repondre construit la reponse a une commande (sous verrou).
 func (b *Boite) repondre(tag, cmd string) (string, bool) {
 	ok := tag + " OK Success\r\n"
+	msgs, _ := b.dossier(b.selection)
 	switch v := verbe(cmd); {
 	case v == "LOGIN":
 		if m := reLogin.FindStringSubmatch(cmd); b.MotDePasse != "" && (m == nil || m[1] != b.MotDePasse) {
-			return tag + " NO [AUTHENTICATIONFAILED] Invalid credentials (Failure)\r\n", false
+			return tag + " NO [AUTHENTICATIONFAILED] Authentication failed.\r\n", false
 		}
 		return ok, false
 	case v == "CAPABILITY":
-		return "* CAPABILITY IMAP4rev1 X-GM-EXT-1 CONDSTORE ENABLE UTF8=ACCEPT MOVE UIDPLUS\r\n" + ok, false
+		caps := "IMAP4rev1 CONDSTORE ENABLE UTF8=ACCEPT UIDPLUS"
+		if !b.SansSpecialUse {
+			caps += " SPECIAL-USE"
+		}
+		if !b.SansMove {
+			caps += " MOVE"
+		}
+		return "* CAPABILITY " + caps + "\r\n" + ok, false
 	case v == "ENABLE":
 		return "* ENABLED UTF8=ACCEPT\r\n" + ok, false
 	case v == "LIST":
-		return "* LIST (\\HasNoChildren) \"/\" \"INBOX\"\r\n* LIST (\\All \\HasNoChildren) \"/\" \"[Gmail]/Tous les messages\"\r\n" +
-			"* LIST (\\Trash \\HasNoChildren) \"/\" \"" + NomCorbeille + "\"\r\n" + ok, false
-	case v == "SELECT":
-		return fmt.Sprintf("* %d EXISTS\r\n* OK [UIDVALIDITY %d] UIDs valid.\r\n%s OK [READ-WRITE] Success\r\n",
-			len(b.Messages), b.UIDValidity, tag), false
-	case reGmMsgIDs.MatchString(cmd):
-		voulus := ensemble(reGmMsgIDs.FindStringSubmatch(cmd)[1])
+		s := b.ligneList("INBOX")
+		for _, d := range b.Dossiers {
+			s += b.ligneList(d.Nom, d.Attributs...)
+		}
+		s += b.ligneList(NomCorbeille, `\Trash`)
+		return s + ok, false
+	case v == "SELECT" || v == "EXAMINE":
+		nom := reOuvrir.FindStringSubmatch(cmd)
+		if nom == nil {
+			return tag + " BAD syntaxe\r\n", false
+		}
+		m, val := b.dossier(nom[1])
+		if m == nil {
+			return tag + " NO Mailbox doesn't exist: " + nom[1] + "\r\n", false
+		}
+		b.selection = nom[1]
+		mode := "READ-WRITE"
+		if v == "EXAMINE" {
+			mode = "READ-ONLY"
+		}
+		return fmt.Sprintf("* %d EXISTS\r\n* OK [UIDVALIDITY %d] UIDs valid.\r\n* OK [HIGHESTMODSEQ %d] Highest\r\n%s OK [%s] Success\r\n",
+			len(*m), *val, plusGrandModSeq(*m), tag, mode), false
+	case v == "STATUS":
+		nom := reStatus.FindStringSubmatch(cmd)
+		if nom == nil {
+			return tag + " BAD syntaxe\r\n", false
+		}
+		m, _ := b.dossier(nom[1])
+		if m == nil {
+			return tag + " NO Mailbox doesn't exist\r\n", false
+		}
+		return fmt.Sprintf("* STATUS \"%s\" (MESSAGES %d)\r\n%s", nom[1], len(*m), ok), false
+	case msgs == nil:
+		if v == "LOGOUT" {
+			return "* BYE Logging out\r\n" + ok, false
+		}
+		return tag + " BAD No mailbox selected\r\n", false
+	case reTailles.MatchString(cmd):
+		voulus := ensemble(reTailles.FindStringSubmatch(cmd)[1])
 		var s strings.Builder
-		for i, m := range b.Messages {
+		for i, m := range *msgs {
 			if voulus(m.UID) {
-				fmt.Fprintf(&s, "* %d FETCH (UID %d X-GM-MSGID %d)\r\n", i+1, m.UID, m.GmMsgID)
+				fmt.Fprintf(&s, "* %d FETCH (UID %d RFC822.SIZE %d)\r\n", i+1, m.UID, m.Taille)
 			}
 		}
 		return s.String() + ok, false
-	case reChercherGm.MatchString(cmd):
-		gm, _ := strconv.ParseUint(reChercherGm.FindStringSubmatch(cmd)[1], 10, 64)
-		var uids []string
-		for _, m := range b.Messages {
-			if m.GmMsgID == gm {
-				uids = append(uids, strconv.FormatUint(uint64(m.UID), 10))
-			}
-		}
-		return "* SEARCH " + strings.Join(uids, " ") + "\r\n" + ok, false
 	case reDeplacer.MatchString(cmd):
+		if b.SansMove {
+			return tag + " BAD commande inconnue\r\n", false
+		}
 		m := reDeplacer.FindStringSubmatch(cmd)
 		b.moves++
 		if b.CoupureMoveApres > 0 && b.moves >= b.CoupureMoveApres {
@@ -241,42 +332,49 @@ func (b *Boite) repondre(tag, cmd string) (string, bool) {
 		if m[2] != NomCorbeille {
 			return tag + " NO [TRYCREATE] dossier inconnu\r\n", false
 		}
+		return b.retirer(msgs, ensemble(m[1]), true) + ok, false
+	case reCopier.MatchString(cmd):
+		m := reCopier.FindStringSubmatch(cmd)
+		if m[2] != NomCorbeille {
+			return tag + " NO [TRYCREATE] dossier inconnu\r\n", false
+		}
 		voulus := ensemble(m[1])
-		var s strings.Builder
-		reste := b.Messages[:0]
-		retires := 0
-		for i, x := range b.Messages {
+		for _, x := range *msgs {
 			if voulus(x.UID) {
 				b.Corbeille = append(b.Corbeille, x)
-				fmt.Fprintf(&s, "* %d EXPUNGE\r\n", i+1-retires) // numeros decales par les precedents
-				retires++
-				continue
 			}
-			reste = append(reste, x)
 		}
-		b.Messages = reste
-		return "* OK [COPYUID 1 1:2 1:2]\r\n" + s.String() + ok, false
-	case v == "EXAMINE":
-		return fmt.Sprintf("* %d EXISTS\r\n* OK [UIDVALIDITY %d] UIDs valid.\r\n* OK [HIGHESTMODSEQ %d] Highest\r\n%s OK [READ-ONLY] Success\r\n",
-			len(b.Messages), b.UIDValidity, b.HighestModSeq(), tag), false
+		return ok, false
+	case reSupprimer.MatchString(cmd):
+		voulus := ensemble(reSupprimer.FindStringSubmatch(cmd)[1])
+		for i := range *msgs {
+			if voulus((*msgs)[i].UID) {
+				(*msgs)[i].supprime = true
+			}
+		}
+		return ok, false
+	case reExpunge.MatchString(cmd):
+		voulus := ensemble(reExpunge.FindStringSubmatch(cmd)[1])
+		return b.retirer(msgs, func(u uint32) bool {
+			for _, x := range *msgs {
+				if x.UID == u {
+					return voulus(u) && x.supprime
+				}
+			}
+			return false
+		}, false) + ok, false
 	case cmd == "UID SEARCH ALL":
 		var uids []string
-		for _, m := range b.Messages {
+		for _, m := range *msgs {
 			uids = append(uids, strconv.FormatUint(uint64(m.UID), 10))
-		}
-		return "* SEARCH " + strings.Join(uids, " ") + "\r\n" + ok, false
-	case reRaw.MatchString(cmd):
-		var uids []string
-		for _, u := range b.Categories[reRaw.FindStringSubmatch(cmd)[1]] {
-			uids = append(uids, strconv.FormatUint(uint64(u), 10))
 		}
 		return "* SEARCH " + strings.Join(uids, " ") + "\r\n" + ok, false
 	case reChangements.MatchString(cmd):
 		depuis, _ := strconv.ParseUint(reChangements.FindStringSubmatch(cmd)[1], 10, 64)
 		var s strings.Builder
-		for i, m := range b.Messages {
+		for i, m := range *msgs {
 			if m.ModSeq > depuis {
-				fmt.Fprintf(&s, "* %d FETCH (UID %d FLAGS (%s) X-GM-LABELS (%s) MODSEQ (%d))\r\n", i+1, m.UID, drapeaux(m), libelles(m), m.ModSeq)
+				fmt.Fprintf(&s, "* %d FETCH (UID %d FLAGS (%s) MODSEQ (%d))\r\n", i+1, m.UID, drapeaux(m), m.ModSeq)
 			}
 		}
 		return s.String() + ok, false
@@ -288,7 +386,7 @@ func (b *Boite) repondre(tag, cmd string) (string, bool) {
 		voulus := ensemble(reFetchComplet.FindStringSubmatch(cmd)[1])
 		var s strings.Builder
 		premier := true
-		for i, m := range b.Messages {
+		for i, m := range *msgs {
 			if !voulus(m.UID) || b.Omis[m.UID] {
 				continue
 			}
@@ -300,36 +398,49 @@ func (b *Boite) repondre(tag, cmd string) (string, bool) {
 		}
 		return s.String() + ok, false
 	case v == "LOGOUT":
-		return "* BYE LOGOUT Requested\r\n" + ok, false
+		return "* BYE Logging out\r\n" + ok, false
 	}
 	return tag + " BAD commande inconnue du faux serveur\r\n", false
 }
 
-func drapeaux(m Message) string {
-	if m.Lu {
-		return `\Seen`
+// retirer enleve du dossier les messages voulus (EXPUNGE), en les copiant a
+// la corbeille si versCorbeille.
+func (b *Boite) retirer(msgs *[]Message, voulus func(uint32) bool, versCorbeille bool) string {
+	var s strings.Builder
+	var reste []Message
+	retires := 0
+	for i, x := range *msgs {
+		if voulus(x.UID) {
+			if versCorbeille {
+				b.Corbeille = append(b.Corbeille, x)
+			}
+			fmt.Fprintf(&s, "* %d EXPUNGE\r\n", i+1-retires) // numeros decales par les precedents
+			retires++
+			continue
+		}
+		reste = append(reste, x)
 	}
-	return ""
+	*msgs = reste
+	return s.String()
 }
 
-func libelles(m Message) string {
-	var l []string
-	for _, x := range m.Libelles {
-		if strings.HasPrefix(x, `\`) {
-			l = append(l, x)
-		} else {
-			l = append(l, strconv.Quote(x))
-		}
+func drapeaux(m Message) string {
+	var d []string
+	if m.Lu {
+		d = append(d, `\Seen`)
 	}
-	return strings.Join(l, " ")
+	if m.Brouillon {
+		d = append(d, `\Draft`)
+	}
+	return strings.Join(d, " ")
 }
 
 func fetchComplet(seq int, m Message) string {
 	entetes := "From: " + m.De + "\r\nSubject: " + m.Objet + "\r\n\r\n"
-	return fmt.Sprintf("* %d FETCH (UID %d RFC822.SIZE %d INTERNALDATE \"%s\" FLAGS (%s) X-GM-MSGID %d X-GM-THRID %d X-GM-LABELS (%s) "+
+	return fmt.Sprintf("* %d FETCH (UID %d RFC822.SIZE %d INTERNALDATE \"%s\" FLAGS (%s) "+
 		"BODYSTRUCTURE (\"text\" \"plain\" (\"charset\" \"utf-8\") NIL NIL \"7bit\" 10 1 NIL NIL NIL) "+
 		"BODY[HEADER.FIELDS (FROM SUBJECT TO CC)] {%d}\r\n%s)\r\n",
-		seq, m.UID, m.Taille, m.Date.Format("_2-Jan-2006 15:04:05 -0700"), drapeaux(m), m.GmMsgID, m.GmMsgID, libelles(m), len(entetes), entetes)
+		seq, m.UID, m.Taille, m.Date.Format("_2-Jan-2006 15:04:05 -0700"), drapeaux(m), len(entetes), entetes)
 }
 
 // ensemble interprete un ensemble d'UID IMAP ("1:3,7,9:10").

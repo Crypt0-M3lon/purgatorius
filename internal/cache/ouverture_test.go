@@ -12,9 +12,10 @@ import (
 	"github.com/louis49/purgatorius/internal/imap"
 )
 
-// unMessage : un message de gm_msgid donne, sous l'UID donne.
-func unMessage(uid uint32, gm uint64) imap.Message {
-	return imap.Message{UID: uid, GmMsgID: gm, De: "a@x.example", Taille: 100, Date: time.Date(2024, 3, 1, 12, 0, 0, 0, time.UTC)}
+// unMessage : un message sous l'UID donne (le second argument, heritage de la
+// version Gmail, n'a plus d'effet : l'identifiant stable vient de la place).
+func unMessage(uid uint32, _ uint64) imap.Message {
+	return imap.Message{UID: uid, De: "a@x.example", Taille: 100, Date: time.Date(2024, 3, 1, 12, 0, 0, 0, time.UTC)}
 }
 
 func ecrireDechet(t *testing.T, p string) {
@@ -32,7 +33,7 @@ func TestPurgatoireSurvitALaRecreation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c.Enregistrer([]imap.Message{unMessage(1, 0x10), unMessage(2, 0x20)})
+	enregistrer(c, []imap.Message{unMessage(1, 0x10), unMessage(2, 0x20)})
 	if lot, err := c.EnvoyerPurgatoire([]uint32{2}); err != nil || lot.Nombre != 1 {
 		t.Fatalf("envoi : %+v %v", lot, err)
 	}
@@ -44,31 +45,31 @@ func TestPurgatoireSurvitALaRecreation(t *testing.T) {
 		t.Fatalf("recreation attendue : %v", err)
 	}
 	defer c.Fermer()
-	// La resynchro relit le message, sous un autre UID : il est toujours au
-	// Purgatoire (designe par son X-GM-MSGID).
-	c.Enregistrer([]imap.Message{unMessage(1, 0x10), unMessage(7, 0x20)})
+	// La resynchro relit le message, sous un autre identifiant local : il est
+	// toujours au Purgatoire (designe par sa place, meme UIDVALIDITY).
+	enregistrer(c, []imap.Message{unMessage(2, 0x20), unMessage(1, 0x10)})
 	idx, err := c.IndexListe(RequeteListe{Purgatoire: true, Tri: "date"})
-	if err != nil || len(idx.UIDs) != 1 || idx.UIDs[0] != 7 {
+	if err != nil || len(idx.UIDs) != 1 || idx.UIDs[0] != local(t, c, 2) || idx.UIDs[0] == 2 {
 		t.Fatalf("Purgatoire apres recreation : %+v %v", idx, err)
 	}
 }
 
-// Vidage du cache (UIDVALIDITY changee) : le Purgatoire reste. Nettoyage : un
+// Dossier relu (meme UIDVALIDITY) : le Purgatoire reste. Nettoyage : un
 // message disparu de la boite en sort.
 func TestPurgatoireSurvitAuVidageEtNettoyage(t *testing.T) {
 	c := ouvrirTest(t)
-	c.Enregistrer([]imap.Message{unMessage(1, 0x10), unMessage(2, 0x20), unMessage(3, 0x30)})
+	enregistrer(c, []imap.Message{unMessage(1, 0x10), unMessage(2, 0x20), unMessage(3, 0x30)})
 	c.EnvoyerPurgatoire([]uint32{2, 3})
-	if err := c.Vider(); err != nil {
+	if err := c.ViderDossier("INBOX"); err != nil {
 		t.Fatal(err)
 	}
-	c.Enregistrer([]imap.Message{unMessage(11, 0x10), unMessage(12, 0x20), unMessage(13, 0x30)})
+	enregistrer(c, []imap.Message{unMessage(1, 0x10), unMessage(2, 0x20), unMessage(3, 0x30)})
 	if e, _ := c.EtatDuPurgatoire(); e.Nombre != 2 {
 		t.Fatalf("Purgatoire apres vidage : %+v", e)
 	}
-	// 13 supprime dans Gmail : la synchro l'enleve du cache, le nettoyage du
-	// Purgatoire.
-	c.Supprimer([]uint32{13})
+	// 3 supprime sur le serveur : la synchro l'enleve du cache, le nettoyage
+	// du Purgatoire.
+	c.Supprimer("INBOX", []uint32{3})
 	if n, err := c.NettoyerPurgatoire(); err != nil || n != 1 {
 		t.Fatalf("nettoyage : %d %v", n, err)
 	}
@@ -80,17 +81,19 @@ func TestPurgatoireSurvitAuVidageEtNettoyage(t *testing.T) {
 	}
 }
 
-// Un message sans X-GM-MSGID ne part pas au Purgatoire : il ne pourrait pas
-// etre retrouve chez Gmail (et tous les messages a 0 partiraient ensemble).
-func TestPurgatoireRefuseGmMsgIDNul(t *testing.T) {
+// UIDVALIDITY nouvelle : les memes UID designent peut-etre d'autres messages.
+// Les entrees du Purgatoire ne les reprennent pas, et tombent au nettoyage.
+func TestPurgatoireNeSuitPasUneRenumerotation(t *testing.T) {
 	c := ouvrirTest(t)
-	c.Enregistrer([]imap.Message{unMessage(1, 0), unMessage(2, 0), unMessage(3, 0x30)})
-	lot, err := c.EnvoyerPurgatoire([]uint32{1, 3})
-	if err != nil || lot.Nombre != 1 || lot.UIDs[0] != 3 {
-		t.Fatalf("envoi : %+v %v", lot, err)
+	enregistrer(c, []imap.Message{unMessage(1, 0), unMessage(2, 0)})
+	c.EnvoyerPurgatoire([]uint32{2})
+	c.ViderDossier("INBOX")
+	c.Enregistrer(Place{Dossier: "INBOX", Validite: 2, Boite: "recu"}, []imap.Message{unMessage(1, 0), unMessage(2, 0)})
+	if e, _ := c.EtatDuPurgatoire(); e.Nombre != 0 {
+		t.Fatalf("Purgatoire repris apres renumerotation : %+v", e)
 	}
-	if e, _ := c.EtatDuPurgatoire(); e.Nombre != 1 {
-		t.Fatalf("etat : %+v", e)
+	if n, _ := c.NettoyerPurgatoire(); n != 1 {
+		t.Fatalf("nettoyage : %d", n)
 	}
 }
 
@@ -103,7 +106,7 @@ func TestCacheIllisibleRecree(t *testing.T) {
 		t.Fatalf("recreation attendue : %v", err)
 	}
 	defer c.Fermer()
-	if err := c.Enregistrer([]imap.Message{unMessage(1, 0x10)}); err != nil {
+	if err := enregistrer(c, []imap.Message{unMessage(1, 0x10)}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -117,7 +120,7 @@ func TestPurgatoireIllisibleMisDeCote(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c.Enregistrer([]imap.Message{unMessage(1, 0x10)})
+	enregistrer(c, []imap.Message{unMessage(1, 0x10)})
 	c.Fermer()
 	for _, s := range []string{"-wal", "-shm"} {
 		os.Remove(filepath.Join(d, "purgatoire.db"+s))
@@ -169,7 +172,7 @@ func TestCheminAvecCaracteresReserves(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := c.Enregistrer([]imap.Message{unMessage(1, 0x10)}); err != nil {
+	if err := enregistrer(c, []imap.Message{unMessage(1, 0x10)}); err != nil {
 		t.Fatal(err)
 	}
 	c.Fermer()
@@ -237,7 +240,7 @@ func TestCacheAbimeApresOuvertureRecree(t *testing.T) {
 	for i := uint32(1); i <= 400; i++ {
 		msgs = append(msgs, unMessage(i, uint64(0x1000+i)))
 	}
-	c.Enregistrer(msgs)
+	enregistrer(c, msgs)
 	if lot, err := c.EnvoyerPurgatoire([]uint32{1, 2}); err != nil || lot.Nombre != 2 {
 		t.Fatalf("envoi : %+v %v", lot, err)
 	}
@@ -256,7 +259,7 @@ func TestCacheAbimeApresOuvertureRecree(t *testing.T) {
 	if c.PurgatoireMisDeCote != "" {
 		t.Fatalf("Purgatoire sain mis de cote : %s", c.PurgatoireMisDeCote)
 	}
-	if err := c.Enregistrer([]imap.Message{unMessage(1, 0x1001)}); err != nil {
+	if err := enregistrer(c, []imap.Message{unMessage(1, 0x1001)}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -278,7 +281,7 @@ func TestPurgatoireAbimeMisDeCote(t *testing.T) {
 		msgs = append(msgs, unMessage(i, uint64(0x1000+i)))
 		uids = append(uids, i)
 	}
-	c.Enregistrer(msgs)
+	enregistrer(c, msgs)
 	if lot, err := c.EnvoyerPurgatoire(uids); err != nil || lot.Nombre != 3000 {
 		t.Fatalf("envoi : %+v %v", lot, err)
 	}
@@ -330,7 +333,7 @@ func TestErreurOuvertureSansEffacement(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c.Enregistrer([]imap.Message{unMessage(1, 0x10)})
+	enregistrer(c, []imap.Message{unMessage(1, 0x10)})
 	c.Fermer()
 	os.Chmod(p, 0)
 	if c, err := OuvrirChemin(p); err == nil {
@@ -364,7 +367,7 @@ func TestPurgatoireAttendLaSynchro(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer carte.Fermer()
-	synchro.Enregistrer([]imap.Message{unMessage(1, 0x10)})
+	enregistrer(synchro, []imap.Message{unMessage(1, 0x10)})
 
 	tx, err := synchro.db.Begin()
 	if err != nil {
@@ -373,7 +376,7 @@ func TestPurgatoireAttendLaSynchro(t *testing.T) {
 	if _, err := tx.Exec("INSERT INTO meta(cle, valeur) VALUES ('lot', 'en cours')"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := tx.Exec("DELETE FROM purg.purgatoire WHERE gm_msgid = 999"); err != nil {
+	if _, err := tx.Exec("DELETE FROM purg.purgatoire WHERE ident = 999"); err != nil {
 		t.Fatal(err)
 	}
 	fin := make(chan error, 1)

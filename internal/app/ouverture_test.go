@@ -15,7 +15,7 @@ import (
 // compteComplet ajoute un compte marque comme entierement synchronise.
 func compteComplet(t *testing.T, a *App, adresse string) string {
 	t.Helper()
-	cv, err := a.AjouterCompte(NouveauCompte{Nom: "Test", Adresse: adresse, MotDePasse: "x"})
+	cv, err := a.AjouterCompte(NouveauCompte{Hote: "imap.example.invalid", Nom: "Test", Adresse: adresse, MotDePasse: "x"})
 	if err != nil {
 		t.Fatal(err)
 	}

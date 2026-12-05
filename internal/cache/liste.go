@@ -8,7 +8,6 @@ package cache
 
 import (
 	"fmt"
-	"strconv"
 	"strings"
 )
 
@@ -41,18 +40,17 @@ type IndexListe struct {
 
 // LigneMessage : ce qu'affiche une ligne de la liste.
 type LigneMessage struct {
-	UID          uint32   `json:"uid"`
-	GmMsgID      string   `json:"gmMsgId"` // hexadecimal, pour ouvrir le message dans Gmail
-	Objet        string   `json:"objet"`
-	Expediteur   string   `json:"expediteur"`
-	Nom          string   `json:"nom"`
-	Destinataire string   `json:"destinataire"`
-	Date         int64    `json:"date"`
-	Taille       int64    `json:"taille"`
-	PJ           int64    `json:"pj"` // taille des vraies pieces jointes
-	Lu           bool     `json:"lu"`
-	Boite        string   `json:"boite"`
-	Libelles     []string `json:"libelles"` // libelles de l'utilisateur (sans les libelles systeme)
+	UID          uint32 `json:"uid"`
+	Objet        string `json:"objet"`
+	Expediteur   string `json:"expediteur"`
+	Nom          string `json:"nom"`
+	Destinataire string `json:"destinataire"`
+	Date         int64  `json:"date"`
+	Taille       int64  `json:"taille"`
+	PJ           int64  `json:"pj"` // taille des vraies pieces jointes
+	Lu           bool   `json:"lu"`
+	Boite        string `json:"boite"`
+	Dossier      string `json:"dossier"`
 }
 
 // MaxLignes : lignes demandees au plus par lot.
@@ -112,41 +110,18 @@ func (c *Cache) Lignes(uids []uint32) ([]LigneMessage, error) {
 	for i, u := range uids {
 		params[i] = u
 	}
-	rows, err := c.db.Query("SELECT uid, gm_msgid, objet, expediteur, nom_expediteur, destinataire, date, taille, pj_taille, lu, boite FROM messages WHERE uid IN ("+marques+")", params...)
+	rows, err := c.db.Query("SELECT uid, objet, expediteur, nom_expediteur, destinataire, date, taille, pj_taille, lu, boite, dossier FROM messages WHERE uid IN ("+marques+")", params...)
 	if err != nil {
 		return out, err
 	}
 	parUID := make(map[uint32]*LigneMessage, len(uids))
 	for rows.Next() {
-		l := &LigneMessage{Libelles: []string{}}
-		var msgid int64
-		if err := rows.Scan(&l.UID, &msgid, &l.Objet, &l.Expediteur, &l.Nom, &l.Destinataire, &l.Date, &l.Taille, &l.PJ, &l.Lu, &l.Boite); err != nil {
+		l := &LigneMessage{}
+		if err := rows.Scan(&l.UID, &l.Objet, &l.Expediteur, &l.Nom, &l.Destinataire, &l.Date, &l.Taille, &l.PJ, &l.Lu, &l.Boite, &l.Dossier); err != nil {
 			rows.Close()
 			return out, err
 		}
-		l.GmMsgID = strconv.FormatUint(uint64(msgid), 16)
 		parUID[l.UID] = l
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return out, err
-	}
-	// Libelles systeme (\Inbox, \Sent, \Important...) exclus : ils sont deja
-	// rendus par la boite et n'aident pas a trier.
-	rows, err = c.db.Query("SELECT uid, libelle FROM libelles WHERE uid IN ("+marques+") AND substr(libelle, 1, 1) <> '\\' ORDER BY libelle", params...)
-	if err != nil {
-		return out, err
-	}
-	for rows.Next() {
-		var uid uint32
-		var lib string
-		if err := rows.Scan(&uid, &lib); err != nil {
-			rows.Close()
-			return out, err
-		}
-		if l := parUID[uid]; l != nil {
-			l.Libelles = append(l.Libelles, lib)
-		}
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {

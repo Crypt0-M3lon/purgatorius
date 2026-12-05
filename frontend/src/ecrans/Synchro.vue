@@ -28,12 +28,12 @@ const enPause = ref(false);
 const erreur = ref('');
 const desabonnements = [];
 
-const etapes = ['connexion', 'liste', 'entetes', 'categories'];
+const etapes = ['connexion', 'liste', 'entetes'];
 const rang = computed(() => etapes.indexOf(p.value.etape));
 const tous = computed(() => p.value.dejaEnCache + p.value.total);
 const lus = computed(() => p.value.dejaEnCache + p.value.faits);
 const pourcent = computed(() => {
-  if (p.value.etape === 'categories' || p.value.etape === 'terminee') return 100;
+  if (p.value.etape === 'terminee') return 100;
   return tous.value ? Math.floor((lus.value / tous.value) * 100) : 0;
 });
 const periode = computed(() => p.value.annee ? p.value.annee + ' → ' + new Date().getFullYear() : '');
@@ -112,7 +112,7 @@ onUnmounted(() => desabonnements.forEach((f) => f()));
           <svg v-if="i < rang" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--ok)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12l5 5 9-10" /></svg>
           <svg v-else-if="i === rang && !enPause && !erreur" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--acc)" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="8" stroke-dasharray="32 18" /></svg>
           <svg v-else width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="12" cy="12" r="8" /></svg>
-          {{ t('synchro.etape.' + e) }}
+          {{ t('synchro.etape.' + e) }}<span v-if="e === 'entetes' && i === rang && p.dossier" class="sec"> · {{ p.dossier }}</span>
         </li>
       </ol>
       <div v-if="erreur" class="erreur" role="alert">

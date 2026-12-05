@@ -1,7 +1,7 @@
-// Package comptes tient le registre des comptes Gmail (travail/comptes.json) :
-// nom affiche, adresse, couleur, mode de connexion, etat de la synchro, compte
-// actif et langue. Aucun secret ici : les mots de passe d'application sont dans
-// le coffre du systeme (package secrets).
+// Package comptes tient le registre des comptes IMAP (travail/comptes.json) :
+// nom affiche, adresse, serveur, identifiant, couleur, etat de la synchro,
+// compte actif et langue. Aucun secret ici : les mots de passe sont dans le
+// coffre du systeme (package secrets).
 package comptes
 
 import (
@@ -21,15 +21,18 @@ import (
 
 const fichier = "travail/comptes.json"
 
-// ModeMotDePasseApp : connexion IMAP par mot de passe d'application (seul mode
-// disponible ; OAuth viendra plus tard).
-const ModeMotDePasseApp = "mot_de_passe_app"
+// ModeMotDePasse : connexion IMAP (LOGIN) par identifiant et mot de passe,
+// en TLS implicite (seul mode disponible).
+const ModeMotDePasse = "mot_de_passe"
 
-// Compte : un compte Gmail connu de l'application.
+// Compte : un compte IMAP connu de l'application.
 type Compte struct {
 	ID              string     `json:"id"`
 	Nom             string     `json:"nom"`
 	Adresse         string     `json:"adresse"`
+	Hote            string     `json:"hote"`
+	Port            int        `json:"port"`
+	Identifiant     string     `json:"identifiant"` // vide : l'adresse`
 	Couleur         string     `json:"couleur"`
 	Mode            string     `json:"mode"`
 	CreeLe          time.Time  `json:"cree_le"`
@@ -74,6 +77,28 @@ var (
 
 // AdresseValide : forme minimale d'une adresse e-mail.
 func AdresseValide(s string) bool { return reAdresse.MatchString(NormaliserAdresse(s)) }
+
+var reHote = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9.\-]*[A-Za-z0-9])?$`)
+
+// NormaliserHote : nom d'hote sans espaces ni point final, en minuscules.
+func NormaliserHote(s string) string {
+	return strings.TrimSuffix(strings.ToLower(strings.TrimSpace(s)), ".")
+}
+
+// HoteValide : nom d'hote ou adresse IPv4 (pas de schema, de port ni de
+// chemin).
+func HoteValide(s string) bool { return len(s) <= 253 && reHote.MatchString(s) }
+
+// PortValide : port TCP ; 0 vaut 993.
+func PortValide(p int) bool { return p >= 0 && p <= 65535 }
+
+// Login : identifiant IMAP du compte (l'adresse si aucun n'est donne).
+func (c Compte) Login() string {
+	if c.Identifiant != "" {
+		return c.Identifiant
+	}
+	return c.Adresse
+}
 
 // CouleurValide : couleur hexadecimale #rrggbb.
 func CouleurValide(s string) bool { return reCouleur.MatchString(s) }

@@ -16,24 +16,24 @@ func TestCycleDeVieCompte(t *testing.T) {
 	if _, err := a.AjouterCompte(NouveauCompte{Adresse: "pas une adresse", MotDePasse: "x"}); err == nil {
 		t.Fatal("adresse invalide acceptee")
 	}
-	if _, err := a.AjouterCompte(NouveauCompte{Adresse: "a@b.example"}); err == nil {
+	if _, err := a.AjouterCompte(NouveauCompte{Hote: "imap.example.invalid", Adresse: "a@b.example"}); err == nil {
 		t.Fatal("mot de passe vide accepte")
 	}
-	cv, err := a.AjouterCompte(NouveauCompte{Adresse: " Moi@Example.Invalid ", MotDePasse: "abcd efgh ijkl mnop", Couleur: "pas une couleur"})
+	cv, err := a.AjouterCompte(NouveauCompte{Hote: "imap.example.invalid", Adresse: " Moi@Example.Invalid ", MotDePasse: "abcd efgh ijkl mnop", Couleur: "pas une couleur"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if cv.Adresse != "moi@example.invalid" || cv.Nom != "moi@example.invalid" || cv.Couleur != "#60A5FA" || cv.ID != comptes.ID("moi@example.invalid") {
 		t.Fatalf("compte cree : %+v", cv)
 	}
-	if s, err := secrets.Lire(secrets.Cle{ID: cv.ID, Adresse: cv.Adresse}); err != nil || s != "abcdefghijklmnop" {
+	if s, err := secrets.Lire(secrets.Cle{ID: cv.ID, Adresse: cv.Adresse}); err != nil || s != "abcd efgh ijkl mnop" { // espaces gardes : ils peuvent faire partie du mot de passe
 		t.Fatalf("secret : %q %v (espaces retires attendus)", s, err)
 	}
 	// Meme adresse : mise a jour, pas de doublon.
-	if _, err := a.AjouterCompte(NouveauCompte{Nom: "Perso", Adresse: "moi@example.invalid", MotDePasse: "x", Couleur: "#187A63"}); err != nil {
+	if _, err := a.AjouterCompte(NouveauCompte{Hote: "imap.example.invalid", Nom: "Perso", Adresse: "moi@example.invalid", MotDePasse: "x", Couleur: "#187A63"}); err != nil {
 		t.Fatal(err)
 	}
-	cv2, _ := a.AjouterCompte(NouveauCompte{Nom: "Asso", Adresse: "asso@example.invalid", MotDePasse: "y"})
+	cv2, _ := a.AjouterCompte(NouveauCompte{Hote: "imap.example.invalid", Nom: "Asso", Adresse: "asso@example.invalid", MotDePasse: "y"})
 	e := a.Etat()
 	if len(e.Comptes) != 2 || e.Comptes[0].Nom != "Perso" || e.Comptes[0].Couleur != "#187A63" || e.Actif != cv2.ID {
 		t.Fatalf("etat apres ajouts : %+v", e)
@@ -68,14 +68,14 @@ func TestCycleDeVieCompte(t *testing.T) {
 }
 
 func TestTesterConnexionAdresseInvalide(t *testing.T) {
-	if r := NewApp().TesterConnexion("nope", "x"); r.OK || r.Code != "adresse_invalide" {
+	if r := NewApp().TesterConnexion(Connexion{Adresse: "nope", Hote: "imap.example.invalid", MotDePasse: "x"}); r.OK || r.Code != "adresse_invalide" {
 		t.Fatalf("resultat : %+v", r)
 	}
 }
 
 func TestModifierCompte(t *testing.T) {
 	a := NewApp()
-	cv, err := a.AjouterCompte(NouveauCompte{Nom: "Ancien", Adresse: "renommer@example.invalid", MotDePasse: "x"})
+	cv, err := a.AjouterCompte(NouveauCompte{Hote: "imap.example.invalid", Nom: "Ancien", Adresse: "renommer@example.invalid", MotDePasse: "x"})
 	if err != nil {
 		t.Fatal(err)
 	}

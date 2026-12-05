@@ -262,7 +262,7 @@ defineExpose({ effacer });
               <span class="date">{{ fmtJour(v.l.date) }}</span>
               <span class="bas">
                 <span class="objet">{{ v.l.objet || t('carte.sansObjet') }}</span>
-                <span v-for="lb in v.l.libelles.slice(0, 3)" :key="lb" class="libelle">{{ lb }}</span>
+                <span v-if="v.l.dossier && v.l.dossier !== 'INBOX'" class="libelle">{{ v.l.dossier }}</span>
               </span>
               <span class="poids">
                 <span v-if="v.l.pj" class="pj mono">

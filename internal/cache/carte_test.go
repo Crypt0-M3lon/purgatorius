@@ -12,18 +12,21 @@ import (
 func remplir(t *testing.T) *Cache {
 	t.Helper()
 	c := ouvrirTest(t)
-	var msgs []imap.Message
 	uid := uint32(0)
+	// Un message a la fois : l'identifiant local suit uid (1, 2, 3...).
 	ajout := func(de string, taille int64, annee int, pieces ...imap.Piece) {
 		uid++
-		libelles := []string{`\Inbox`}
+		pl := inbox
 		dest := []string{"moi@example.invalid"}
 		if de == "b@gros.example" { // messages envoyes
-			libelles = []string{`\Sent`}
+			pl = envoyes
 			dest = []string{"client@ailleurs.example", "copie@ailleurs.example"}
 		}
-		msgs = append(msgs, imap.Message{UID: uid, GmMsgID: uint64(1000 + uid), De: de, Taille: taille, Objet: "Objet " + de,
-			Date: time.Date(annee, 6, 1, 0, 0, 0, 0, time.UTC), Pieces: pieces, Libelles: libelles, Destinataires: dest})
+		m := imap.Message{UID: uid, De: de, Taille: taille, Objet: "Objet " + de,
+			Date: time.Date(annee, 6, 1, 0, 0, 0, 0, time.UTC), Pieces: pieces, Destinataires: dest}
+		if err := c.Enregistrer(pl, []imap.Message{m}); err != nil {
+			t.Fatal(err)
+		}
 	}
 	for i := 0; i < 10; i++ {
 		ajout("a@gros.example", 1_000_000, 2020, imap.Piece{Type: "pdf", Taille: 500_000})
@@ -33,9 +36,6 @@ func remplir(t *testing.T) *Cache {
 	}
 	for i := 0; i < 30; i++ {
 		ajout(fmt.Sprintf("x@petit%02d.example", i), 1_000, 2021)
-	}
-	if err := c.Enregistrer(msgs); err != nil {
-		t.Fatal(err)
 	}
 	return c
 }
@@ -128,7 +128,7 @@ func TestDetailCarte(t *testing.T) {
 		t.Fatalf("inline compte comme piece jointe : %+v", d.Pieces)
 	}
 	d, err = c.DetailCarte(RequeteDetail{UID: 1, Metrique: "taille"})
-	if err != nil || d.Message == nil || d.Message.Expediteur != "a@gros.example" || d.Message.GmMsgID != "3e9" {
+	if err != nil || d.Message == nil || d.Message.Expediteur != "a@gros.example" || d.Message.Dossier != "INBOX" {
 		t.Fatalf("detail d'un message : %+v %v", d.Message, err)
 	}
 }
@@ -153,14 +153,33 @@ func TestFiltreBoiteEtAxes(t *testing.T) {
 }
 
 func TestBoite(t *testing.T) {
-	for att, l := range map[string][]string{
-		"recu":      {`\Inbox`},
-		"envoye":    {`\Sent`, `\Inbox`}, // envoye a soi-meme
-		"brouillon": {`\Draft`, `\Sent`},
+	for _, c := range []struct {
+		dossier   string
+		brouillon bool
+		att       string
+	}{
+		{"", false, "recu"},
+		{"recu", false, "recu"},
+		{"envoye", false, "envoye"},
+		{"envoye", true, "brouillon"}, // drapeau \Draft
+		{"brouillon", false, "brouillon"},
 	} {
-		if b := Boite(l); b != att {
-			t.Errorf("Boite(%v) = %q, attendu %q", l, b, att)
+		if b := Boite(c.dossier, c.brouillon); b != c.att {
+			t.Errorf("Boite(%q, %v) = %q, attendu %q", c.dossier, c.brouillon, b, c.att)
 		}
+	}
+}
+
+// Axe dossier : un bloc par dossier du serveur.
+func TestAxeDossier(t *testing.T) {
+	c := remplir(t)
+	n, err := c.Carte(RequeteCarte{Axes: []string{"dossier"}, Metrique: "nombre"})
+	if err != nil || len(n.Noeuds) != 2 || n.Noeuds[0].Cle != "INBOX" || n.Noeuds[0].Nombre != 60 || n.Noeuds[1].Cle != "Sent" {
+		t.Fatalf("axe dossier : %+v %v", n.Noeuds, err)
+	}
+	d, err := c.DetailCarte(RequeteDetail{Metrique: "nombre"})
+	if err != nil || len(d.Dossiers) != 2 {
+		t.Fatalf("repartition par dossier : %+v %v", d.Dossiers, err)
 	}
 }
 
@@ -172,7 +191,7 @@ func TestAnneeEtMoisEnHeureLocale(t *testing.T) {
 	d := time.Date(2023, 12, 31, 23, 30, 0, 0, time.UTC)
 	m := unMessage(1, 0x10)
 	m.Date = d
-	c.Enregistrer([]imap.Message{m})
+	enregistrer(c, []imap.Message{m})
 	local := d.Local()
 	for axe, att := range map[string]string{"annee": local.Format("2006"), "mois": local.Format("2006-01")} {
 		n, err := c.Carte(RequeteCarte{Axes: []string{axe}, Metrique: "nombre"})

@@ -1,6 +1,6 @@
 <script setup>
 // Menu d'un compte : renommer, changer la couleur, changer le mot de passe
-// d'application (teste aupres de Gmail avant d'etre enregistre), supprimer
+// (teste aupres du serveur avant d'etre enregistre), supprimer
 // (confirmation dans le menu : les dialogues systeme ne sont pas fiables dans
 // la webview).
 import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue';
@@ -17,7 +17,7 @@ const emit = defineEmits(['fermer', 'modifie', 'supprime']);
 const vue = ref(props.vueInitiale); // menu | renommer | couleur | motdepasse | supprimer
 const mdp = ref('');
 const test = ref(false); // test de connexion en cours
-const mdpPret = computed(() => mdp.value.replace(/\s/g, '').length >= 16 && !test.value);
+const mdpPret = computed(() => mdp.value.length > 0 && !test.value);
 const nom = ref(props.compte.nom);
 const couleur = ref(props.compte.couleur);
 const erreur = ref('');

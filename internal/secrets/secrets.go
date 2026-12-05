@@ -19,7 +19,7 @@ import (
 )
 
 // service : nom du service dans le coffre (visible dans Trousseaux d'acces).
-const service = "Purgatorius"
+const service = "Purgatorius IMAP"
 
 // ErrAbsent : aucun secret enregistre pour ce compte.
 var ErrAbsent = errors.New("secret absent du coffre")

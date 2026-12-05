@@ -4,6 +4,9 @@ export namespace app {
 	    id: string;
 	    nom: string;
 	    adresse: string;
+	    hote: string;
+	    port: number;
+	    identifiant: string;
 	    couleur: string;
 	    synchroComplete: boolean;
 	    derniereSynchro: string;
@@ -17,6 +20,9 @@ export namespace app {
 	        this.id = source["id"];
 	        this.nom = source["nom"];
 	        this.adresse = source["adresse"];
+	        this.hote = source["hote"];
+	        this.port = source["port"];
+	        this.identifiant = source["identifiant"];
 	        this.couleur = source["couleur"];
 	        this.synchroComplete = source["synchroComplete"];
 	        this.derniereSynchro = source["derniereSynchro"];
@@ -62,10 +68,33 @@ export namespace app {
 		    return a;
 		}
 	}
+	export class Connexion {
+	    adresse: string;
+	    hote: string;
+	    port: number;
+	    identifiant: string;
+	    motDePasse: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new Connexion(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.adresse = source["adresse"];
+	        this.hote = source["hote"];
+	        this.port = source["port"];
+	        this.identifiant = source["identifiant"];
+	        this.motDePasse = source["motDePasse"];
+	    }
+	}
 	export class NouveauCompte {
 	    nom: string;
-	    adresse: string;
 	    couleur: string;
+	    adresse: string;
+	    hote: string;
+	    port: number;
+	    identifiant: string;
 	    motDePasse: string;
 	
 	    static createFrom(source: any = {}) {
@@ -75,8 +104,11 @@ export namespace app {
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.nom = source["nom"];
-	        this.adresse = source["adresse"];
 	        this.couleur = source["couleur"];
+	        this.adresse = source["adresse"];
+	        this.hote = source["hote"];
+	        this.port = source["port"];
+	        this.identifiant = source["identifiant"];
 	        this.motDePasse = source["motDePasse"];
 	    }
 	}
@@ -132,9 +164,7 @@ export namespace cache {
 	    date: number;
 	    taille: number;
 	    lu: boolean;
-	    categorie: string;
-	    libelles: string[];
-	    gmMsgId: string;
+	    dossier: string;
 	    boite: string;
 	    destinataires: string[];
 	
@@ -150,9 +180,7 @@ export namespace cache {
 	        this.date = source["date"];
 	        this.taille = source["taille"];
 	        this.lu = source["lu"];
-	        this.categorie = source["categorie"];
-	        this.libelles = source["libelles"];
-	        this.gmMsgId = source["gmMsgId"];
+	        this.dossier = source["dossier"];
 	        this.boite = source["boite"];
 	        this.destinataires = source["destinataires"];
 	    }
@@ -185,7 +213,7 @@ export namespace cache {
 	    expediteurs: Repartition[];
 	    destinataires: Repartition[];
 	    pieces: Repartition[];
-	    categories: Repartition[];
+	    dossiers: Repartition[];
 	    message?: DetailMessage;
 	
 	    static createFrom(source: any = {}) {
@@ -203,7 +231,7 @@ export namespace cache {
 	        this.expediteurs = this.convertValues(source["expediteurs"], Repartition);
 	        this.destinataires = this.convertValues(source["destinataires"], Repartition);
 	        this.pieces = this.convertValues(source["pieces"], Repartition);
-	        this.categories = this.convertValues(source["categories"], Repartition);
+	        this.dossiers = this.convertValues(source["dossiers"], Repartition);
 	        this.message = this.convertValues(source["message"], DetailMessage);
 	    }
 	
@@ -280,7 +308,6 @@ export namespace cache {
 	}
 	export class LigneMessage {
 	    uid: number;
-	    gmMsgId: string;
 	    objet: string;
 	    expediteur: string;
 	    nom: string;
@@ -290,7 +317,7 @@ export namespace cache {
 	    pj: number;
 	    lu: boolean;
 	    boite: string;
-	    libelles: string[];
+	    dossier: string;
 	
 	    static createFrom(source: any = {}) {
 	        return new LigneMessage(source);
@@ -299,7 +326,6 @@ export namespace cache {
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.uid = source["uid"];
-	        this.gmMsgId = source["gmMsgId"];
 	        this.objet = source["objet"];
 	        this.expediteur = source["expediteur"];
 	        this.nom = source["nom"];
@@ -309,7 +335,7 @@ export namespace cache {
 	        this.pj = source["pj"];
 	        this.lu = source["lu"];
 	        this.boite = source["boite"];
-	        this.libelles = source["libelles"];
+	        this.dossier = source["dossier"];
 	    }
 	}
 	export class Lot {
@@ -550,7 +576,7 @@ export namespace cache {
 	    messages: number;
 	    expediteurs: number;
 	    domaines: number;
-	    fils: number;
+	    dossiers: number;
 	    taille: number;
 	    premiereDate: number;
 	    derniereDate: number;
@@ -564,7 +590,7 @@ export namespace cache {
 	        this.messages = source["messages"];
 	        this.expediteurs = source["expediteurs"];
 	        this.domaines = source["domaines"];
-	        this.fils = source["fils"];
+	        this.dossiers = source["dossiers"];
 	        this.taille = source["taille"];
 	        this.premiereDate = source["premiereDate"];
 	        this.derniereDate = source["derniereDate"];

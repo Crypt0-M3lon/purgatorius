@@ -1,7 +1,6 @@
 <script setup>
 import { computed, ref } from 'vue';
 import { TesterConnexion, AjouterCompte } from '../../wailsjs/go/app/App';
-import { BrowserOpenURL } from '../../wailsjs/runtime/runtime';
 import { t } from '../i18n.js';
 import { fmtNombre } from '../format.js';
 import { COULEURS_COMPTE } from '../couleurs.js';
@@ -10,6 +9,9 @@ const emit = defineEmits(['cree', 'annuler']);
 
 const nom = ref('');
 const adresse = ref('');
+const hote = ref('');
+const port = ref(993);
+const identifiant = ref('');
 const mdp = ref('');
 const couleur = ref('#60A5FA');
 const etat = ref('saisie'); // saisie | test | ok
@@ -18,14 +20,25 @@ const messages = ref(0);
 
 const pastilles = COULEURS_COMPTE;
 
-const pret = computed(() => adresse.value.trim() && mdp.value.replace(/\s/g, '').length >= 16 && etat.value === 'saisie');
+const pret = computed(() => adresse.value.trim() && hote.value.trim() && mdp.value && etat.value === 'saisie');
 
-function ouvrir(url) { BrowserOpenURL(url); }
+// Serveur propose d'apres l'adresse (mail.<domaine>, nom usuel sous Mailu),
+// tant que l'utilisateur n'en a pas saisi un.
+let hoteSaisi = false;
+function adresseChangee() {
+  if (hoteSaisi) return;
+  const d = adresse.value.trim().split('@')[1];
+  hote.value = d ? 'mail.' + d.toLowerCase() : '';
+}
+
+function connexion() {
+  return { adresse: adresse.value, hote: hote.value, port: Number(port.value) || 0, identifiant: identifiant.value, motDePasse: mdp.value };
+}
 
 async function valider() {
   erreur.value = '';
   etat.value = 'test';
-  const r = await TesterConnexion(adresse.value, mdp.value);
+  const r = await TesterConnexion(connexion());
   if (!r.ok) {
     etat.value = 'saisie';
     erreur.value = r.code === 'autre' ? t('erreur.autre', { detail: r.detail }) : t('erreur.' + r.code);
@@ -34,7 +47,7 @@ async function valider() {
   messages.value = r.messages;
   etat.value = 'ok';
   try {
-    await AjouterCompte({ nom: nom.value, adresse: adresse.value, couleur: couleur.value, motDePasse: mdp.value });
+    await AjouterCompte({ nom: nom.value, couleur: couleur.value, ...connexion() });
     mdp.value = '';
     emit('cree');
   } catch (e) {
@@ -60,7 +73,7 @@ async function valider() {
             <input v-model="nom" class="champ" type="text" :placeholder="t('profil.nomExemple')" autocomplete="off" />
           </label>
           <label class="groupe"><span class="etiquette">{{ t('profil.adresse') }}</span>
-            <input v-model="adresse" class="champ" type="email" placeholder="prenom.nom@gmail.com" autocomplete="email" required />
+            <input v-model="adresse" class="champ" type="email" placeholder="prenom@exemple.fr" autocomplete="email" required @input="adresseChangee" />
           </label>
         </div>
         <fieldset>
@@ -78,17 +91,21 @@ async function valider() {
         </fieldset>
         <fieldset>
           <legend class="etiquette">{{ t('profil.connexion') }}</legend>
-          <div class="modes">
-            <label class="mode actif"><input type="radio" name="mode" checked />
-              <span><span class="etiquette">{{ t('profil.modeMdp') }}</span><br /><span class="sec">{{ t('profil.modeMdpAide') }}</span></span>
+          <div class="ligne-serveur">
+            <label class="groupe"><span class="etiquette">{{ t('profil.hote') }}</span>
+              <input v-model="hote" class="champ mono" type="text" placeholder="mail.exemple.fr" autocomplete="off" spellcheck="false" required @input="hoteSaisi = true" />
             </label>
-            <label class="mode"><input type="radio" name="mode" disabled />
-              <span><span class="etiquette">{{ t('profil.modeOauth') }}</span><br /><span class="sec">{{ t('profil.modeOauthAide') }}</span></span>
+            <label class="groupe"><span class="etiquette">{{ t('profil.port') }}</span>
+              <input v-model.number="port" class="champ mono" type="number" min="1" max="65535" />
             </label>
           </div>
+          <span class="aide">{{ t('profil.hoteAide') }}</span>
         </fieldset>
+        <label class="groupe"><span class="etiquette">{{ t('profil.identifiant') }}</span>
+          <input v-model="identifiant" class="champ mono" type="text" :placeholder="adresse || t('profil.identifiantDefaut')" autocomplete="username" spellcheck="false" />
+        </label>
         <label class="groupe"><span class="etiquette">{{ t('profil.mdp') }}</span>
-          <input v-model="mdp" class="champ mono mdp" type="password" autocomplete="off" spellcheck="false" required />
+          <input v-model="mdp" class="champ mono mdp" type="password" autocomplete="current-password" spellcheck="false" required />
           <span class="aide">{{ t('profil.mdpAide') }}</span>
         </label>
         <p v-if="erreur" class="erreur" role="alert">{{ erreur }}</p>
@@ -102,8 +119,8 @@ async function valider() {
       <aside class="guide">
         <h2>{{ t('profil.guideTitre') }}</h2>
         <ol>
-          <li>{{ t('profil.guide1') }}<br /><a href="#" @click.prevent="ouvrir('https://myaccount.google.com/signinoptions/twosv')">{{ t('profil.guide1Lien') }}</a></li>
-          <li>{{ t('profil.guide2') }}<br /><a href="#" @click.prevent="ouvrir('https://myaccount.google.com/apppasswords')">{{ t('profil.guide2Lien') }}</a></li>
+          <li>{{ t('profil.guide1') }}</li>
+          <li>{{ t('profil.guide2') }}</li>
           <li>{{ t('profil.guide3') }}</li>
         </ol>
         <p class="note">{{ t('profil.guideNote') }}</p>
@@ -119,6 +136,7 @@ header { display: flex; align-items: center; gap: 16px; min-height: 56px; paddin
 h1 { margin: 0; font-size: 16px; font-weight: 500; }
 .corps { flex-grow: 1; display: flex; flex-wrap: wrap; gap: 24px; padding: 32px 24px; max-width: 1120px; width: 100%; margin: 0 auto; box-sizing: border-box; align-items: flex-start; }
 .formulaire { flex: 999 1 520px; min-width: 0; background: var(--carte); border-radius: 16px; padding: 32px; display: flex; flex-direction: column; gap: 24px; box-sizing: border-box; box-shadow: inset 0 0 0 1px var(--trait); }
+.ligne-serveur { display: grid; grid-template-columns: minmax(0, 1fr) 96px; gap: 16px; }
 .ligne-deux { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
 .groupe { display: flex; flex-direction: column; gap: 8px; }
 fieldset { border: 0; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }

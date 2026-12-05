@@ -79,7 +79,7 @@ func TestSchemaAnterieurRecree(t *testing.T) {
 		t.Fatalf("creation : %v %v", c, err)
 	}
 	c.EcrireMeta("empreinte_schema", "ancienne")
-	c.Enregistrer(nil)
+	enregistrer(c, nil)
 	c.Fermer()
 	c, err = OuvrirChemin(p)
 	if err != nil || !c.Reinitialise {
@@ -100,14 +100,14 @@ func TestSchemaAnterieurRecree(t *testing.T) {
 // rien n'est envoye, l'ecart est signale. Avec les chiffres a jour, il part.
 func TestBlocEcartRefuse(t *testing.T) {
 	c := ouvrirTest(t)
-	c.Enregistrer([]imap.Message{unMessage(1, 0x10), unMessage(2, 0x20)})
+	enregistrer(c, []imap.Message{unMessage(1, 0x10), unMessage(2, 0x20)})
 	n, err := c.Carte(RequeteCarte{Axes: []string{"domaine"}, Metrique: "nombre"})
 	if err != nil || len(n.Noeuds) != 1 {
 		t.Fatalf("carte : %+v %v", n, err)
 	}
 	affiche := n.Noeuds[0]
 	demande := RequeteBloc{Chemin: []Filtre{{Axe: "domaine", Valeur: affiche.Cle}}, Nombre: affiche.Nombre, Taille: affiche.Taille}
-	c.Enregistrer([]imap.Message{unMessage(3, 0x30)}) // arrive pendant que la carte est affichee
+	enregistrer(c, []imap.Message{unMessage(3, 0x30)}) // arrive pendant que la carte est affichee
 	lot, err := c.EnvoyerBlocPurgatoire(demande)
 	if err != nil || !lot.Ecart || lot.Nombre != 0 {
 		t.Fatalf("bloc change envoye : %+v %v", lot, err)

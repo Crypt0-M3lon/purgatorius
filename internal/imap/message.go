@@ -15,9 +15,7 @@ type Message struct {
 	Taille        int64 // RFC822.SIZE (octets)
 	Date          time.Time
 	Lu            bool
-	GmMsgID       uint64
-	GmThrID       uint64
-	Libelles      []string // libelles Gmail ("\\Inbox", "\\Sent", libelles perso)
+	Brouillon     bool     // drapeau \Draft
 	De            string   // adresse de l'expediteur, en minuscules
 	NomDe         string   // nom affiche de l'expediteur
 	Objet         string   // objet decode
@@ -58,23 +56,14 @@ func analyserFetch(paires []noeud, utf8 bool) Message {
 			m.Taille, _ = strconv.ParseInt(v.s, 10, 64)
 		case k == "INTERNALDATE":
 			m.Date, _ = time.Parse("_2-Jan-2006 15:04:05 -0700", v.s)
-		case k == "X-GM-MSGID":
-			m.GmMsgID, _ = strconv.ParseUint(v.s, 10, 64)
-		case k == "X-GM-THRID":
-			m.GmThrID, _ = strconv.ParseUint(v.s, 10, 64)
 		case k == "FLAGS":
 			for _, f := range v.l {
-				if strings.EqualFold(f.s, `\Seen`) {
+				switch {
+				case strings.EqualFold(f.s, `\Seen`):
 					m.Lu = true
+				case strings.EqualFold(f.s, `\Draft`):
+					m.Brouillon = true
 				}
-			}
-		case k == "X-GM-LABELS":
-			for _, l := range v.l {
-				nom := l.s
-				if !utf8 && !strings.HasPrefix(nom, `\`) {
-					nom = decoderUTF7Modifie(nom)
-				}
-				m.Libelles = append(m.Libelles, nom)
 			}
 		case k == "BODYSTRUCTURE":
 			structure = v

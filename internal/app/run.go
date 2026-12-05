@@ -37,7 +37,7 @@ func Run(assets embed.FS, icone, wailsJSON []byte) error {
 	}
 	log.Printf("Purgatorius %s", a.version)
 	o := &options.App{
-		Title:     "Purgatorius",
+		Title:     "Purgatorius IMAP",
 		Width:     largeur,
 		Height:    hauteur,
 		MinWidth:  largeurMin,

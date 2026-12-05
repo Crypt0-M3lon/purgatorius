@@ -12,13 +12,16 @@ func remplirListe(t *testing.T) *Cache {
 	c := ouvrirTest(t)
 	j := func(jour int) time.Time { return time.Date(2024, 3, jour, 0, 0, 0, 0, time.UTC) }
 	msgs := []imap.Message{
-		{UID: 1, GmMsgID: 0x10, De: "a@x.example", NomDe: "Zoé", Objet: "un", Taille: 300, Date: j(1), Lu: true, Libelles: []string{`\Inbox`, "Factures"}},
-		{UID: 2, GmMsgID: 0x20, De: "b@x.example", Objet: "deux", Taille: 900, Date: j(2), Libelles: []string{`\Inbox`, `\Important`}},
-		{UID: 3, GmMsgID: 0x30, De: "c@x.example", NomDe: "alice", Objet: "trois", Taille: 300, Date: j(3), Lu: true, Libelles: []string{`\Inbox`},
+		{UID: 1, De: "a@x.example", NomDe: "Zoé", Objet: "un", Taille: 300, Date: j(1), Lu: true},
+		{UID: 2, De: "b@x.example", Objet: "deux", Taille: 900, Date: j(2)},
+		{UID: 3, De: "c@x.example", NomDe: "alice", Objet: "trois", Taille: 300, Date: j(3), Lu: true,
 			Pieces: []imap.Piece{{Type: "pdf", Taille: 200}}},
-		{UID: 4, GmMsgID: 0x40, De: "d@y.example", Objet: "quatre", Taille: 50, Date: j(4), Libelles: []string{`\Sent`}, Destinataires: []string{"z@w.example"}},
+		{UID: 4, De: "d@y.example", Objet: "quatre", Taille: 50, Date: j(4), Destinataires: []string{"z@w.example"}},
 	}
-	if err := c.Enregistrer(msgs); err != nil {
+	if err := enregistrer(c, msgs[:3]); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Enregistrer(envoyes, msgs[3:]); err != nil {
 		t.Fatal(err)
 	}
 	return c
@@ -76,11 +79,11 @@ func TestLignes(t *testing.T) {
 	if len(l) != 2 || l[0].UID != 3 || l[1].UID != 1 {
 		t.Fatalf("ordre ou UID absent mal geres : %+v", l)
 	}
-	if l[0].PJ != 200 || l[0].Nom != "alice" || len(l[0].Libelles) != 0 || l[0].GmMsgID != "30" {
+	if l[0].PJ != 200 || l[0].Nom != "alice" || l[0].Dossier != "INBOX" {
 		t.Fatalf("ligne 3 : %+v", l[0])
 	}
-	if !l[1].Lu || len(l[1].Libelles) != 1 || l[1].Libelles[0] != "Factures" {
-		t.Fatalf("libelles systeme non exclus ou lecture : %+v", l[1])
+	if !l[1].Lu {
+		t.Fatalf("lecture : %+v", l[1])
 	}
 	if _, err := c.Lignes(make([]uint32, MaxLignes+1)); err == nil {
 		t.Fatal("lot trop gros accepte")

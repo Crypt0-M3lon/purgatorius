@@ -27,27 +27,30 @@ func ouvrirTest(t *testing.T) *Cache {
 }
 
 func msg(uid uint32, de string, taille int64) imap.Message {
-	return imap.Message{UID: uid, Taille: taille, Date: time.Date(2020, 1, 2, 3, 4, 5, 0, time.UTC), De: de, Objet: "RE: Facture 2024-03", GmThrID: uint64(uid),
-		Libelles: []string{`\Inbox`, "Perso"}, Pieces: []imap.Piece{{Type: "pdf", Taille: 300}, {Type: "image", Taille: 50, Inline: true}}}
+	return imap.Message{UID: uid, Taille: taille, Date: time.Date(2020, 1, 2, 3, 4, 5, 0, time.UTC), De: de, Objet: "RE: Facture 2024-03",
+		Pieces: []imap.Piece{{Type: "pdf", Taille: 300}, {Type: "image", Taille: 50, Inline: true}}}
 }
 
 func TestEnregistrerEtResumer(t *testing.T) {
 	c := ouvrirTest(t)
-	if err := c.Enregistrer([]imap.Message{msg(1, "a@news.marque.fr", 1000), msg(2, "b@marque.fr", 500), msg(3, "c@webmail.example", 10)}); err != nil {
+	if err := enregistrer(c, []imap.Message{msg(1, "a@news.marque.fr", 1000), msg(2, "b@marque.fr", 500), msg(3, "c@webmail.example", 10)}); err != nil {
 		t.Fatal(err)
 	}
 	// Reecriture du meme UID : remplace, ne duplique pas.
-	if err := c.Enregistrer([]imap.Message{msg(3, "c@webmail.example", 20)}); err != nil {
+	if err := enregistrer(c, []imap.Message{msg(3, "c@webmail.example", 20)}); err != nil {
 		t.Fatal(err)
 	}
 	r, err := c.Resumer()
 	if err != nil || r.Messages != 3 || r.Taille != 1520 || r.Domaines != 2 || r.Expediteurs != 3 {
 		t.Fatalf("resume : %+v %v", r, err)
 	}
+	if local(t, c, 3) != 3 {
+		t.Fatal("la reecriture d'un message a change son identifiant local")
+	}
 	var n int
-	c.db.QueryRow("SELECT COUNT(*) FROM libelles").Scan(&n)
+	c.db.QueryRow("SELECT COUNT(*) FROM pieces").Scan(&n)
 	if n != 6 {
-		t.Fatalf("libelles : %d, attendu 6", n)
+		t.Fatalf("pieces : %d, attendu 6", n)
 	}
 	var pj int64
 	var norm string
@@ -55,36 +58,43 @@ func TestEnregistrerEtResumer(t *testing.T) {
 	if pj != 300 || norm != "facture #-#" {
 		t.Fatalf("pj_taille %d (attendu 300, inline exclu), objet_norm %q", pj, norm)
 	}
-	if err := c.Supprimer([]uint32{2}); err != nil {
+	if err := c.Supprimer("INBOX", []uint32{2}); err != nil {
 		t.Fatal(err)
 	}
-	c.db.QueryRow("SELECT COUNT(*) FROM libelles").Scan(&n)
+	c.db.QueryRow("SELECT COUNT(*) FROM pieces").Scan(&n)
 	if n != 4 {
-		t.Fatalf("suppression en cascade des libelles : %d", n)
+		t.Fatalf("suppression en cascade des pieces : %d", n)
 	}
-	uids, _ := c.UIDs()
+	uids, _ := c.UIDs("INBOX")
 	if len(uids) != 2 || !uids[1] || !uids[3] {
 		t.Fatalf("UIDs : %v", uids)
 	}
 }
 
-func TestCategoriesEtMeta(t *testing.T) {
+// Meme UID dans deux dossiers : deux messages distincts, d'identifiants
+// stables differents ; vider un dossier ne touche pas l'autre.
+func TestDossiersEtMeta(t *testing.T) {
 	c := ouvrirTest(t)
-	c.Enregistrer([]imap.Message{msg(1, "a@x.example", 1), msg(2, "b@x.example", 1)})
-	if err := c.DefinirCategories(map[uint32]string{2: "promotions"}); err != nil {
+	enregistrer(c, []imap.Message{msg(1, "a@x.example", 1), msg(2, "b@x.example", 1)})
+	c.Enregistrer(envoyes, []imap.Message{msg(1, "moi@x.example", 5)})
+	if r, _ := c.Resumer(); r.Messages != 3 || r.Dossiers != 2 {
+		t.Fatalf("resume : %+v", r)
+	}
+	if Ident("INBOX", 1, 1) == Ident("Sent", 1, 1) || Ident("INBOX", 1, 1) == Ident("INBOX", 2, 1) || Ident("INBOX", 1, 1) != Ident("INBOX", 1, 1) {
+		t.Fatal("identifiants stables mal derives")
+	}
+	if err := c.ViderDossier("Sent"); err != nil {
 		t.Fatal(err)
 	}
-	var cat string
-	c.db.QueryRow("SELECT categorie FROM messages WHERE uid = 1").Scan(&cat)
-	if cat != "principale" {
-		t.Fatalf("categorie par defaut : %q", cat)
+	if d, _ := c.Dossiers(); len(d) != 1 || d[0] != "INBOX" {
+		t.Fatalf("dossiers en cache : %v", d)
 	}
-	if v, _ := c.Meta("uidvalidity"); v != "" {
+	if v, _ := c.Meta("uidvalidity:INBOX"); v != "" {
 		t.Fatalf("meta absente : %q", v)
 	}
-	c.EcrireMeta("uidvalidity", "11")
-	c.EcrireMeta("uidvalidity", "12")
-	if v, _ := c.Meta("uidvalidity"); v != "12" {
+	c.EcrireMeta("uidvalidity:INBOX", "11")
+	c.EcrireMeta("uidvalidity:INBOX", "12")
+	if v, _ := c.Meta("uidvalidity:INBOX"); v != "12" {
 		t.Fatalf("meta : %q", v)
 	}
 }
@@ -95,7 +105,7 @@ func TestReouvertureSansMigrationRejouee(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c.Enregistrer([]imap.Message{msg(1, "a@x.example", 1)})
+	enregistrer(c, []imap.Message{msg(1, "a@x.example", 1)})
 	c.Fermer()
 	c, err = OuvrirChemin(p)
 	if err != nil {

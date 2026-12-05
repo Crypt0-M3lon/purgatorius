@@ -1,6 +1,6 @@
 <script setup>
 // Pictogramme du Purgatoire : une corbeille et une horloge (l'attente avant
-// la corbeille Gmail).
+// la corbeille du serveur).
 defineProps({ taille: { type: Number, default: 16 } });
 </script>
 

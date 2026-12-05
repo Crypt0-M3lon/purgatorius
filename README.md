@@ -2,7 +2,12 @@
   <img src="build/appicon.png" alt="Icône de Purgatorius" width="128">
 </p>
 
-# Purgatorius
+# Purgatorius IMAP
+
+> **Fork IMAP générique** de [louis49/purgatorius](https://github.com/louis49/purgatorius)
+> (Gmail seul). Même interface, pour n'importe quel serveur IMAP (Dovecot,
+> Mailu, Cyrus...), avec une carte **par dossier** au lieu de « Tous les
+> messages ». Voir [Différences avec Purgatorius](#différences-avec-purgatorius-gmail).
 
 [![CI](https://github.com/louis49/purgatorius/actions/workflows/ci.yml/badge.svg)](https://github.com/louis49/purgatorius/actions)
 [![Release](https://img.shields.io/github/v/release/louis49/purgatorius?include_prereleases)](https://github.com/louis49/purgatorius/releases)
@@ -12,9 +17,9 @@
 [![Donate](https://badgen.net/badge/paypal/donate?icon=https://simpleicons.now.sh/paypal/fff)](https://www.paypal.com/donate/?hosted_button_id=B8NGNPFGK69BY)
 [![Donate](https://badgen.net/badge/buymeacoffee/donate?icon=https://simpleicons.now.sh/buymeacoffee/fff)](https://www.buymeacoffee.com/louis49github)
 
-Application de bureau libre pour faire le ménage dans une boîte Gmail. Un
-treemap interactif montre où passent la place et le bruit (par domaine,
-expéditeur, titre, période, libellé...) : on zoome dans les blocs, puis on met
+Application de bureau libre pour faire le ménage dans une boîte IMAP. Un
+treemap interactif montre où passent la place et le bruit (par dossier,
+domaine, expéditeur, titre, période...) : on zoome dans les blocs, puis on met
 une sélection à la corbeille.
 
 Deux usages, une seule vue, par bascule de la métrique de surface :
@@ -30,20 +35,42 @@ Deux usages, une seule vue, par bascule de la métrique de surface :
 
 ## Principes
 
-- Accès à Gmail par IMAP, avec un mot de passe d'application (il demande la
-  validation en deux étapes du compte Google). Il est rangé dans le trousseau
-  du système ; sous Linux sans trousseau, dans un fichier lisible par vous
-  seul. Aucun serveur tiers, aucune donnée ne quitte l'ordinateur en dehors
-  des échanges avec Gmail.
-- Cache local SQLite des seules métadonnées (expéditeur, destinataires, objet,
-  date, taille, libellés, type et taille des pièces jointes), jamais du corps
-  des messages. La lecture ne marque aucun message comme lu.
-- Seule action : la mise à la corbeille des messages réunis dans le
-  Purgatoire, récupérables 30 jours dans la corbeille de Gmail.
+- Accès IMAP en TLS implicite (IMAPS, port 993 par défaut ; certificat
+  vérifié contre les autorités du système), par identifiant et mot de passe
+  (ou jeton d'application si le serveur en délivre). Le mot de passe est rangé
+  dans le trousseau du système ; sous Linux sans trousseau, dans un fichier
+  lisible par vous seul. Aucun serveur tiers, aucune donnée ne quitte
+  l'ordinateur en dehors des échanges avec votre serveur.
+- Cache local SQLite des seules métadonnées (dossier, expéditeur,
+  destinataires, objet, date, taille, type et taille des pièces jointes),
+  jamais du corps des messages. La lecture ne marque aucun message comme lu
+  (EXAMINE, BODY.PEEK).
+- Seule action : le déplacement vers la corbeille du serveur des messages
+  réunis dans le Purgatoire. Ils y restent récupérables jusqu'à ce qu'elle
+  soit vidée.
 
-Projet indépendant, sans lien avec Google. « Gmail » est une marque de son
-titulaire, employée ici à titre descriptif pour désigner le service avec
-lequel ce logiciel interopère.
+## Différences avec Purgatorius (Gmail)
+
+- **Serveur au choix** : hôte, port et identifiant saisis à la création du
+  compte (l'hôte est proposé d'après l'adresse : `mail.<domaine>`).
+- **Une carte par dossier** : tous les dossiers ouvrables sont lus, sauf la
+  corbeille (et un éventuel dossier virtuel `\All`). L'axe **Dossier** est en
+  tête de la pile par défaut ; les dossiers d'envoi et de brouillons
+  (attributs SPECIAL-USE `\Sent`, `\Drafts`, ou noms usuels à défaut)
+  alimentent le filtre « Envoyés » / « Brouillons ».
+- **Identité d'un message** : sa place (dossier, UIDVALIDITY, UID), et non
+  `X-GM-MSGID`. Un dossier dont l'UIDVALIDITY change est relu seul ; ses
+  entrées du Purgatoire ne sont pas reportées sur les nouveaux UID.
+- **Mise à la corbeille** : dossier par dossier, après contrôle de
+  l'UIDVALIDITY et de la taille de chaque message ; `UID MOVE` si le serveur
+  l'annonce, sinon `UID COPY` + `\Deleted` + `UID EXPUNGE` ciblé (UIDPLUS).
+- **Plus de catégories ni de libellés Gmail**, ni de lien « Ouvrir dans
+  Gmail ».
+- Dossier de données (`purgatorius-imap`) et entrée du trousseau
+  (`Purgatorius IMAP`) distincts : les deux applications cohabitent.
+
+Testé contre Dovecot 2.3 (celui de Mailu) : synchronisation de tous les
+dossiers, rattrapage CONDSTORE, mise à la corbeille par `UID MOVE`.
 
 ## Téléchargement
 

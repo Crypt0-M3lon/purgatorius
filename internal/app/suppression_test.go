@@ -19,8 +19,8 @@ import (
 func TestSupprimerCompteEnPleineSynchro(t *testing.T) {
 	b := &imaptest.Boite{UIDValidity: 1, Lenteur: 2 * time.Second}
 	for i := uint32(1); i <= 6; i++ {
-		b.Messages = append(b.Messages, imaptest.Message{UID: i, GmMsgID: uint64(100 + i), Taille: 100, Date: time.Date(2024, 1, int(i), 0, 0, 0, 0, time.UTC),
-			Libelles: []string{`\Inbox`}, De: "a@x.example", Objet: "objet", ModSeq: 1})
+		b.Messages = append(b.Messages, imaptest.Message{UID: i, Taille: 100, Date: time.Date(2024, 1, int(i), 0, 0, 0, 0, time.UTC),
+			De: "a@x.example", Objet: "objet", ModSeq: 1})
 	}
 	a := NewApp()
 	entetes := make(chan struct{}, 1)
@@ -39,7 +39,7 @@ func TestSupprimerCompteEnPleineSynchro(t *testing.T) {
 		context.AfterFunc(ctx, func() { time.Sleep(300 * time.Millisecond); c.Fermer() })
 		return c, nil
 	}
-	cv, err := a.AjouterCompte(NouveauCompte{Nom: "Suppr", Adresse: "suppr@example.invalid", MotDePasse: "x"})
+	cv, err := a.AjouterCompte(NouveauCompte{Hote: "imap.example.invalid", Nom: "Suppr", Adresse: "suppr@example.invalid", MotDePasse: "x"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -79,7 +79,7 @@ func TestChangerMotDePasse(t *testing.T) {
 	b := &imaptest.Boite{UIDValidity: 1, MotDePasse: "nouveaumotdepass"}
 	a := NewApp()
 	a.connecterIMAP = func(ctx context.Context) (*imap.Client, error) { return b.Connecter(t), nil }
-	cv, err := a.AjouterCompte(NouveauCompte{Adresse: "mdp@example.invalid", MotDePasse: "ancienmotdepasse"})
+	cv, err := a.AjouterCompte(NouveauCompte{Hote: "imap.example.invalid", Adresse: "mdp@example.invalid", MotDePasse: "ancienmotdepasse"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -90,7 +90,7 @@ func TestChangerMotDePasse(t *testing.T) {
 	if s, _ := secrets.Lire(cle); s != "ancienmotdepasse" {
 		t.Fatalf("ancien mot de passe remplace malgre le refus : %q", s)
 	}
-	if r := a.ChangerMotDePasse(cv.ID, "nouv eaum otde pass"); !r.OK {
+	if r := a.ChangerMotDePasse(cv.ID, "nouveaumotdepass"); !r.OK {
 		t.Fatalf("mot de passe accepte : %+v", r)
 	}
 	if s, _ := secrets.Lire(cle); s != "nouveaumotdepass" {
@@ -126,7 +126,7 @@ func auRegistre(t *testing.T, id string) bool {
 // Purgatoire surtout), le compte reste ; un nouvel essai aboutit.
 func TestSupprimerCompteSecretEnEchec(t *testing.T) {
 	a := NewApp()
-	cv, err := a.AjouterCompte(NouveauCompte{Nom: "Coffre", Adresse: "coffre@example.invalid", MotDePasse: "x"})
+	cv, err := a.AjouterCompte(NouveauCompte{Hote: "imap.example.invalid", Nom: "Coffre", Adresse: "coffre@example.invalid", MotDePasse: "x"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -157,12 +157,12 @@ func TestSupprimerCompteSecretEnEchec(t *testing.T) {
 func TestSynchroRefuseePendantSuppression(t *testing.T) {
 	b := &imaptest.Boite{UIDValidity: 1}
 	for i := uint32(1); i <= 3; i++ {
-		b.Messages = append(b.Messages, imaptest.Message{UID: i, GmMsgID: uint64(200 + i), Taille: 100, Date: time.Date(2024, 1, int(i), 0, 0, 0, 0, time.UTC),
-			Libelles: []string{`\Inbox`}, De: "a@x.example", Objet: "objet", ModSeq: 1})
+		b.Messages = append(b.Messages, imaptest.Message{UID: i, Taille: 100, Date: time.Date(2024, 1, int(i), 0, 0, 0, 0, time.UTC),
+			De: "a@x.example", Objet: "objet", ModSeq: 1})
 	}
 	a := NewApp()
 	a.connecterIMAP = func(ctx context.Context) (*imap.Client, error) { return b.Connecter(t), nil }
-	cv, err := a.AjouterCompte(NouveauCompte{Nom: "Course", Adresse: "course@example.invalid", MotDePasse: "x"})
+	cv, err := a.AjouterCompte(NouveauCompte{Hote: "imap.example.invalid", Nom: "Course", Adresse: "course@example.invalid", MotDePasse: "x"})
 	if err != nil {
 		t.Fatal(err)
 	}

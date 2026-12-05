@@ -6,7 +6,7 @@ export function fmtNombre(n) {
   return langue.value === 'fr' ? s.replace(/\B(?=(\d{3})+(?!\d))/g, ' ') : s.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
 }
 
-// Octets en Ko / Mo / Go (base 1000, comme Gmail).
+// Octets en Ko / Mo / Go (base 1000).
 export function fmtTaille(octets) {
   const fr = langue.value === 'fr';
   const u = fr ? ['o', 'Ko', 'Mo', 'Go', 'To'] : ['B', 'KB', 'MB', 'GB', 'TB'];

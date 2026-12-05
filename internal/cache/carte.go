@@ -9,7 +9,6 @@ package cache
 import (
 	"errors"
 	"fmt"
-	"strconv"
 	"strings"
 )
 
@@ -22,7 +21,7 @@ var axes = map[string]string{
 	// 1er janvier a 0 h 30 a Paris est de la nouvelle annee).
 	"annee":        "strftime('%Y', m.date, 'unixepoch', 'localtime')",
 	"mois":         "strftime('%Y-%m', m.date, 'unixepoch', 'localtime')",
-	"categorie":    "m.categorie",
+	"dossier":      "m.dossier",
 	"boite":        "m.boite",
 	"destinataire": "m.destinataire",
 	"tranche":      "CASE WHEN m.taille < 100000 THEN '1' WHEN m.taille < 1000000 THEN '2' WHEN m.taille < 10000000 THEN '3' ELSE '4' END",
@@ -267,7 +266,7 @@ type Detail struct {
 	Expediteurs   []Repartition  `json:"expediteurs"`
 	Destinataires []Repartition  `json:"destinataires"`
 	Pieces        []Repartition  `json:"pieces"`
-	Categories    []Repartition  `json:"categories"`
+	Dossiers      []Repartition  `json:"dossiers"`
 	Message       *DetailMessage `json:"message"`
 }
 
@@ -281,16 +280,14 @@ type Repartition struct {
 
 // DetailMessage : en-tetes d'un message (jamais son corps).
 type DetailMessage struct {
-	Objet      string   `json:"objet"`
-	Expediteur string   `json:"expediteur"`
-	Nom        string   `json:"nom"`
-	Date       int64    `json:"date"`
-	Taille     int64    `json:"taille"`
-	Lu         bool     `json:"lu"`
-	Categorie  string   `json:"categorie"`
-	Libelles   []string `json:"libelles"`
-	GmMsgID    string   `json:"gmMsgId"`
-	Boite      string   `json:"boite"`
+	Objet      string `json:"objet"`
+	Expediteur string `json:"expediteur"`
+	Nom        string `json:"nom"`
+	Date       int64  `json:"date"`
+	Taille     int64  `json:"taille"`
+	Lu         bool   `json:"lu"`
+	Dossier    string `json:"dossier"`
+	Boite      string `json:"boite"`
 	// Destinataires : To puis Cc.
 	Destinataires []string `json:"destinataires"`
 }
@@ -331,18 +328,13 @@ func (c *Cache) DetailCarte(q RequeteDetail) (Detail, error) {
 		strings.Replace(ou, " WHERE ", " WHERE p.inline = 0 AND ", 1)+condInline(ou)+" GROUP BY cle ORDER BY taille DESC", params); err != nil {
 		return d, err
 	}
-	if d.Categories, err = c.repartition("SELECT m.categorie AS cle, '', COUNT(*) AS nombre, COALESCE(SUM(m.taille), 0) AS taille FROM messages m"+ou+" GROUP BY cle ORDER BY "+ordre(metrique), params); err != nil {
+	if d.Dossiers, err = c.repartition("SELECT m.dossier AS cle, '', COUNT(*) AS nombre, COALESCE(SUM(m.taille), 0) AS taille FROM messages m"+ou+" GROUP BY cle ORDER BY "+ordre(metrique), params); err != nil {
 		return d, err
 	}
 	if uid > 0 && d.Nombre == 1 {
 		dm := &DetailMessage{}
-		var msgid int64
-		if err := c.db.QueryRow("SELECT objet, expediteur, nom_expediteur, date, taille, lu, categorie, gm_msgid, boite FROM messages WHERE uid = ?", uid).
-			Scan(&dm.Objet, &dm.Expediteur, &dm.Nom, &dm.Date, &dm.Taille, &dm.Lu, &dm.Categorie, &msgid, &dm.Boite); err != nil {
-			return d, err
-		}
-		dm.GmMsgID = strconv.FormatUint(uint64(msgid), 16)
-		if dm.Libelles, err = c.textes("SELECT libelle FROM libelles WHERE uid = ? ORDER BY libelle", uid); err != nil {
+		if err := c.db.QueryRow("SELECT objet, expediteur, nom_expediteur, date, taille, lu, dossier, boite FROM messages WHERE uid = ?", uid).
+			Scan(&dm.Objet, &dm.Expediteur, &dm.Nom, &dm.Date, &dm.Taille, &dm.Lu, &dm.Dossier, &dm.Boite); err != nil {
 			return d, err
 		}
 		if dm.Destinataires, err = c.textes("SELECT adresse FROM destinataires WHERE uid = ? ORDER BY rang", uid); err != nil {

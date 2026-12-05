@@ -43,7 +43,9 @@ func Dir() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	d := filepath.Join(base, "purgatorius")
+	// Distinct de celui de Purgatorius (Gmail) : les deux applications
+	// peuvent cohabiter sans partager registre ni caches.
+	d := filepath.Join(base, "purgatorius-imap")
 	if err := os.MkdirAll(d, 0o700); err != nil {
 		return "", err
 	}

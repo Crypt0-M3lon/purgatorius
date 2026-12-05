@@ -48,15 +48,15 @@ func TestLitteralAberrant(t *testing.T) {
 func TestAnalyserFetch(t *testing.T) {
 	entetes := "From: =?iso-8859-1?Q?Ren=E9?= <Rene@Exemple.Example>\r\nSubject: =?windows-1252?Q?R=E9union?=\r\n" +
 		"To: Moi <Moi@Example.Invalid>, autre@x.example\r\nCc: autre@x.example, \"Equipe\" <equipe@y.example>\r\n\r\n"
-	brut := "* 3 FETCH (UID 42 RFC822.SIZE 123456 INTERNALDATE \" 5-Mar-2015 09:30:00 +0100\" FLAGS (\\Seen) " +
-		"X-GM-MSGID 1500000000000000001 X-GM-THRID 1500000000000000000 X-GM-LABELS (\\Inbox \\Important \"Mes &AOk-t&AOk-s\") " +
+	brut := "* 3 FETCH (UID 42 RFC822.SIZE 123456 INTERNALDATE \" 5-Mar-2015 09:30:00 +0100\" FLAGS (\\Seen \\Draft) " +
+		"MODSEQ (77) " +
 		"BODYSTRUCTURE ((\"text\" \"plain\" (\"charset\" \"utf-8\") NIL NIL \"7bit\" 10 1 NIL NIL NIL)" +
 		"(\"application\" \"pdf\" (\"name\" \"facture.pdf\") NIL NIL \"base64\" 2000 NIL (\"inline\" (\"filename\" \"facture.pdf\")) NIL)" +
 		"(\"image\" \"png\" NIL \"<logo>\" NIL \"base64\" 300 NIL (\"inline\" NIL) NIL) \"mixed\") " +
 		"BODY[HEADER.FIELDS (FROM SUBJECT)] {" + strconv.Itoa(len(entetes)) + "}\r\n" + entetes + ")\r\n"
 	_, e := lire(t, brut)
 	m := analyserFetch(e[2].l, false)
-	if m.UID != 42 || m.Taille != 123456 || !m.Lu || m.GmThrID != 1500000000000000000 || m.Date.Year() != 2015 {
+	if m.UID != 42 || m.Taille != 123456 || !m.Lu || !m.Brouillon || m.Date.Year() != 2015 {
 		t.Fatalf("champs de base : %+v", m)
 	}
 	if m.De != "rene@exemple.example" || m.NomDe != "René" || m.Objet != "Réunion" || m.ObjetIllisible {
@@ -64,9 +64,6 @@ func TestAnalyserFetch(t *testing.T) {
 	}
 	if strings.Join(m.Destinataires, ",") != "moi@example.invalid,autre@x.example,equipe@y.example" {
 		t.Fatalf("destinataires (To puis Cc, sans doublon) : %q", m.Destinataires)
-	}
-	if len(m.Libelles) != 3 || m.Libelles[2] != "Mes étés" {
-		t.Fatalf("libelles : %q", m.Libelles)
 	}
 	if len(m.Pieces) != 2 || m.Pieces[0] != (Piece{Type: "pdf", Taille: 2000}) || !m.Pieces[1].Inline || !m.AvecPieceJointe() {
 		t.Fatalf("pieces (PDF inline nomme = piece jointe, image anonyme = inline) : %+v", m.Pieces)
@@ -118,7 +115,7 @@ func fauxServeurJournal(t *testing.T, script [][2]string) (*Client, *[]string) {
 		defer srv.Close()
 		w := bufio.NewWriter(srv)
 		r := bufio.NewReader(srv)
-		w.WriteString("* OK Gimap ready\r\n")
+		w.WriteString("* OK Dovecot ready.\r\n")
 		w.Flush()
 		for _, etape := range script {
 			ligne, err := r.ReadString('\n')
@@ -156,7 +153,7 @@ func TestAuthentificationRefuseeSansFuite(t *testing.T) {
 	}
 	for nom, rep := range cas {
 		c := fauxServeur(t, [][2]string{{"LOGIN", rep}})
-		err := c.Authentifier("moi@example.invalid", "abcd efgh ijkl mnop")
+		err := c.Authentifier("moi@example.invalid", "abcdefghijklmnop")
 		if err == nil {
 			t.Fatalf("%s : authentification acceptee", nom)
 		}
@@ -176,25 +173,25 @@ func TestAuthentificationRefuseeSansFuite(t *testing.T) {
 func TestSessionLectureSeule(t *testing.T) {
 	c, journal := fauxServeurJournal(t, [][2]string{
 		{"LOGIN", "%t OK moi@example.invalid authenticated (Success)\r\n"},
-		{"CAPABILITY", "* CAPABILITY IMAP4rev1 X-GM-EXT-1 CONDSTORE ENABLE UTF8=ACCEPT\r\n%t OK Success\r\n"},
+		{"CAPABILITY", "* CAPABILITY IMAP4rev1 SPECIAL-USE CONDSTORE ENABLE UTF8=ACCEPT\r\n%t OK Success\r\n"},
 		{"ENABLE UTF8=ACCEPT", "* ENABLED UTF8=ACCEPT\r\n%t OK Success\r\n"},
-		{"LIST", "* LIST (\\All \\HasNoChildren) \"/\" \"[Gmail]/Tous les messages\"\r\n* LIST (\\HasNoChildren) \"/\" \"Été\"\r\n%t OK Success\r\n"},
-		{`EXAMINE "[Gmail]/Tous les messages" (CONDSTORE)`, "* 3 EXISTS\r\n* OK [UIDVALIDITY 11] UIDs valid.\r\n* OK [HIGHESTMODSEQ 4242] Highest\r\n%t OK [READ-ONLY] Success\r\n"},
-		{`UID SEARCH X-GM-RAW "category:promotions"`, "* SEARCH 5 9\r\n%t OK SEARCH completed\r\n"},
-		{"UID FETCH 5,9 ", "* 1 FETCH (UID 5 RFC822.SIZE 10 X-GM-MSGID 105)\r\n* 2 FETCH (UID 9 RFC822.SIZE 20 X-GM-MSGID 109)\r\n%t OK Success\r\n"},
+		{`LIST "" "*" RETURN (SPECIAL-USE)`, "* LIST (\\Sent \\HasNoChildren) \".\" \"Envoyés\"\r\n* LIST (\\HasNoChildren) \".\" \"INBOX.Été\"\r\n%t OK Success\r\n"},
+		{`EXAMINE "Envoyés" (CONDSTORE)`, "* 3 EXISTS\r\n* OK [UIDVALIDITY 11] UIDs valid.\r\n* OK [HIGHESTMODSEQ 4242] Highest\r\n%t OK [READ-ONLY] Success\r\n"},
+		{`UID SEARCH ALL`, "* SEARCH 5 9\r\n%t OK SEARCH completed\r\n"},
+		{"UID FETCH 5,9 ", "* 1 FETCH (UID 5 RFC822.SIZE 10)\r\n* 2 FETCH (UID 9 RFC822.SIZE 20)\r\n%t OK Success\r\n"},
 	})
 	if err := c.Authentifier("moi@example.invalid", "x"); err != nil {
 		t.Fatal(err)
 	}
 	ds, err := c.Dossiers()
-	if err != nil || len(ds) != 2 || !ds[0].Special(`\All`) || ds[1].Nom != "Été" {
+	if err != nil || len(ds) != 2 || ds[0].Usage() != UsageEnvoyes || ds[1].Nom != "INBOX.Été" || ds[1].Separateur != "." {
 		t.Fatalf("dossiers : %+v %v", ds, err)
 	}
 	et, err := c.Examiner(ds[0].Nom)
 	if err != nil || et != (Etat{Existe: 3, UIDValidity: 11, HighestModSeq: 4242}) {
 		t.Fatalf("examiner : %+v %v", et, err)
 	}
-	uids, err := c.RechercherGmail("category:promotions")
+	uids, err := c.RechercherUID("ALL")
 	if err != nil || Ensemble(uids) != "5,9" {
 		t.Fatalf("recherche : %v %v", uids, err)
 	}
@@ -228,10 +225,10 @@ func TestSessionLectureSeule(t *testing.T) {
 // n'est pas transmis comme un message : il ecraserait le cache.
 func TestRecupererIgnoreLesFetchNonSollicites(t *testing.T) {
 	c := fauxServeur(t, [][2]string{
-		{"UID FETCH 5:6 ", "* 1 FETCH (UID 5 RFC822.SIZE 10 X-GM-MSGID 105)\r\n" +
+		{"UID FETCH 5:6 ", "* 1 FETCH (UID 5 RFC822.SIZE 10)\r\n" +
 			"* 4 FETCH (UID 8 FLAGS (\\Seen) MODSEQ (12))\r\n" + // autre message, drapeaux seulement
 			"* 3 FETCH (FLAGS (\\Seen))\r\n" + // sans UID
-			"* 2 FETCH (UID 6 RFC822.SIZE 20 X-GM-MSGID 0)\r\n" + // identifiant Gmail nul
+			"* 2 FETCH (UID 6 FLAGS ())\r\n" + // sans taille
 			"%t OK Success\r\n"},
 	})
 	var uids []uint32
@@ -317,5 +314,30 @@ func TestImbricationProfondeAdmise(t *testing.T) {
 	_, e := lire(t, "* 1 FETCH "+strings.Repeat("(", prof)+strings.Repeat(")", prof)+"\r\n")
 	if len(e) != 3 {
 		t.Fatalf("imbrication de %d niveaux : %+v", prof, e)
+	}
+}
+
+// Usage d'un dossier : attribut special-use d'abord, nom usuel a defaut
+// (dernier segment, separateur du serveur).
+func TestUsage(t *testing.T) {
+	cas := []struct {
+		d    Dossier
+		want string
+	}{
+		{Dossier{Nom: "Mes envois", Attributs: []string{`\Sent`}}, UsageEnvoyes},
+		{Dossier{Nom: "INBOX.Sent", Separateur: "."}, UsageEnvoyes},
+		{Dossier{Nom: "Corbeille", Separateur: "/"}, UsageCorbeille},
+		{Dossier{Nom: "Archives/Trash", Separateur: "/"}, UsageCorbeille},
+		{Dossier{Nom: "Trash.old", Separateur: "/"}, UsageCourant},
+		{Dossier{Nom: "Junk"}, UsageIndesir},
+		{Dossier{Nom: "Factures"}, UsageCourant},
+	}
+	for _, c := range cas {
+		if got := c.d.Usage(); got != c.want {
+			t.Errorf("%+v : usage %q, attendu %q", c.d, got, c.want)
+		}
+	}
+	if (Dossier{Attributs: []string{`\Noselect`}}).Selectionnable() {
+		t.Error(`\Noselect selectionnable`)
 	}
 }

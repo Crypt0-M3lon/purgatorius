@@ -86,8 +86,8 @@ export function SynchroEnCours(arg1) {
   return window['go']['app']['App']['SynchroEnCours'](arg1);
 }
 
-export function TesterConnexion(arg1, arg2) {
-  return window['go']['app']['App']['TesterConnexion'](arg1, arg2);
+export function TesterConnexion(arg1) {
+  return window['go']['app']['App']['TesterConnexion'](arg1);
 }
 
 export function Version() {

@@ -27,38 +27,42 @@ func (c *Client) Selectionner(nom string) (Etat, error) {
 	return et, err
 }
 
-// GmMsgIDs lit le X-GM-MSGID des messages d'UID dans ensemble, dans le
-// dossier ouvert : UID -> X-GM-MSGID. Les UID absents du dossier n'y sont pas.
-func (c *Client) GmMsgIDs(ensemble string) (map[uint32]uint64, error) {
-	if !c.Capacite("X-GM-EXT-1") {
-		return nil, errors.New("extension Gmail X-GM-EXT-1 absente")
-	}
-	out := map[uint32]uint64{}
-	_, err := c.commande("UID FETCH "+ensemble+" (UID X-GM-MSGID)", func(e []noeud) {
-		if len(e) >= 3 && strings.EqualFold(e[1].s, "FETCH") && e[2].genre == 'l' && porte(e[2].l, "UID", "X-GM-MSGID") {
-			if m := analyserFetch(e[2].l, c.utf8); m.UID != 0 && m.GmMsgID != 0 {
-				out[m.UID] = m.GmMsgID
+// Tailles lit la taille (RFC822.SIZE) des messages d'UID dans ensemble, dans
+// le dossier ouvert : UID -> taille. Les UID absents du dossier n'y sont pas.
+// Sert a verifier, avant de deplacer, que l'UID designe toujours le message
+// mis au Purgatoire.
+func (c *Client) Tailles(ensemble string) (map[uint32]int64, error) {
+	out := map[uint32]int64{}
+	_, err := c.commande("UID FETCH "+ensemble+" (UID RFC822.SIZE)", func(e []noeud) {
+		if len(e) >= 3 && strings.EqualFold(e[1].s, "FETCH") && e[2].genre == 'l' && porte(e[2].l, "UID", "RFC822.SIZE") {
+			if m := analyserFetch(e[2].l, c.utf8); m.UID != 0 {
+				out[m.UID] = m.Taille
 			}
 		}
 	})
 	return out, err
 }
 
-// ChercherGmMsgID renvoie les UID du dossier ouvert qui portent ce X-GM-MSGID.
-func (c *Client) ChercherGmMsgID(gm uint64) ([]uint32, error) {
-	if !c.Capacite("X-GM-EXT-1") {
-		return nil, errors.New("extension Gmail X-GM-EXT-1 absente")
-	}
-	return c.RechercherUID("X-GM-MSGID " + strconv.FormatUint(gm, 10))
-}
-
-// Deplacer deplace les messages d'UID dans ensemble vers le dossier vers
-// (UID MOVE, RFC 6851). Dans Gmail, deplacer depuis « Tous les messages » vers
-// la corbeille met le message a la corbeille.
+// Deplacer deplace les messages d'UID dans ensemble vers le dossier vers :
+// UID MOVE (RFC 6851) si le serveur l'annonce, sinon UID COPY, drapeau
+// \Deleted puis UID EXPUNGE (UIDPLUS, RFC 4315), qui n'efface que ces UID.
+// Sans MOVE ni UIDPLUS, rien n'est fait : un EXPUNGE simple effacerait aussi
+// les messages marques \Deleted par un autre client.
 func (c *Client) Deplacer(ensemble, vers string) error {
-	if !c.Capacite("MOVE") {
-		return errors.New("extension MOVE absente")
+	dest := citer(c.nomVersServeur(vers))
+	if c.Capacite("MOVE") {
+		_, err := c.commande("UID MOVE "+ensemble+" "+dest, nil)
+		return err
 	}
-	_, err := c.commande("UID MOVE "+ensemble+" "+citer(c.nomVersServeur(vers)), nil)
+	if !c.Capacite("UIDPLUS") {
+		return errors.New("le serveur n'annonce ni MOVE ni UIDPLUS")
+	}
+	if _, err := c.commande("UID COPY "+ensemble+" "+dest, nil); err != nil {
+		return err
+	}
+	if _, err := c.commande("UID STORE "+ensemble+" +FLAGS.SILENT (\\Deleted)", nil); err != nil {
+		return err
+	}
+	_, err := c.commande("UID EXPUNGE "+ensemble, nil)
 	return err
 }

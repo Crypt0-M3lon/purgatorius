@@ -1,6 +1,6 @@
-// Package imap est un client IMAP minimal, taille pour Gmail (extensions
-// X-GM-EXT-1 : X-GM-LABELS, X-GM-MSGID, X-GM-THRID, X-GM-RAW). Bibliotheque
-// standard uniquement : go-imap v2 ne gere pas ces extensions.
+// Package imap est un client IMAP minimal pour un serveur IMAP quelconque
+// (Dovecot, Mailu, Cyrus...) : IMAP4rev1, plus CONDSTORE, MOVE, UIDPLUS et
+// SPECIAL-USE quand le serveur les annonce. Bibliotheque standard uniquement.
 //
 // La lecture ne modifie pas la boite : EXAMINE (et non SELECT) et BODY.PEEK
 // (le drapeau \Seen n'est pas pose). Seules les commandes de ecriture.go
@@ -20,8 +20,8 @@ import (
 	"time"
 )
 
-// HoteGmail : serveur IMAP de Gmail (port 993, TLS implicite).
-const HoteGmail = "imap.gmail.com"
+// PortParDefaut : IMAPS (TLS implicite).
+const PortParDefaut = 993
 
 // ErrAuthentification : identifiants refuses par le serveur.
 var ErrAuthentification = errors.New("identifiants refuses par le serveur")
@@ -41,11 +41,15 @@ type Client struct {
 	Accueil string // ligne d'accueil du serveur
 }
 
-// Connecter ouvre une connexion TLS vers hote:993 et lit l'accueil. La
-// connexion est fermee si ctx est annule.
-func Connecter(ctx context.Context, hote string) (*Client, error) {
+// Connecter ouvre une connexion TLS implicite vers hote:port (993 si port
+// vaut 0) et lit l'accueil. Le certificat est verifie contre les autorites
+// du systeme. La connexion est fermee si ctx est annule.
+func Connecter(ctx context.Context, hote string, port int) (*Client, error) {
+	if port <= 0 {
+		port = PortParDefaut
+	}
 	d := &tls.Dialer{NetDialer: &net.Dialer{Timeout: 20 * time.Second}, Config: &tls.Config{ServerName: hote, MinVersion: tls.VersionTLS12}}
-	conn, err := d.DialContext(ctx, "tcp", net.JoinHostPort(hote, "993"))
+	conn, err := d.DialContext(ctx, "tcp", net.JoinHostPort(hote, strconv.Itoa(port)))
 	if err != nil {
 		return nil, fmt.Errorf("connexion a %s : %w", hote, err)
 	}
@@ -169,11 +173,10 @@ func citer(s string) string {
 	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(s) + `"`
 }
 
-// Authentifier envoie LOGIN (mot de passe d'application), recharge les
+// Authentifier envoie LOGIN (identifiant et mot de passe), recharge les
 // capacites et active UTF8=ACCEPT quand le serveur le permet (noms de dossiers
 // et de libelles en UTF-8 plutot qu'en UTF-7 modifie).
 func (c *Client) Authentifier(adresse, motDePasse string) error {
-	motDePasse = strings.ReplaceAll(motDePasse, " ", "")
 	if strings.ContainsAny(adresse+motDePasse, "\r\n") {
 		return errors.New("identifiants invalides")
 	}
@@ -200,8 +203,8 @@ func (c *Client) Authentifier(adresse, motDePasse string) error {
 	return nil
 }
 
-// masquer remplace le secret (et ses groupes de 4, forme affichee par Google)
-// dans un texte venu du serveur.
+// masquer remplace le secret (et ses groupes de 4) dans un texte venu du
+// serveur.
 func masquer(texte, secret string) string {
 	if secret == "" {
 		return texte
@@ -213,13 +216,14 @@ func masquer(texte, secret string) string {
 	return texte
 }
 
-// Dossier : un dossier (libelle Gmail) et ses attributs (\All, \Trash...).
+// Dossier : un dossier et ses attributs (\Noselect, \Sent, \Trash...).
 type Dossier struct {
-	Nom       string
-	Attributs []string
+	Nom        string
+	Attributs  []string
+	Separateur string // separateur de hierarchie ("" si NIL)
 }
 
-// Special indique si le dossier porte l'attribut special-use attr (\All...).
+// Special indique si le dossier porte l'attribut attr (\Trash, \Noselect...).
 func (d Dossier) Special(attr string) bool {
 	for _, a := range d.Attributs {
 		if strings.EqualFold(a, attr) {
@@ -229,14 +233,28 @@ func (d Dossier) Special(attr string) bool {
 	return false
 }
 
-// Dossiers liste tous les dossiers.
+// Selectionnable : le dossier peut etre ouvert (ni \Noselect ni
+// \NonExistent).
+func (d Dossier) Selectionnable() bool {
+	return !d.Special(`\Noselect`) && !d.Special(`\NonExistent`)
+}
+
+// Dossiers liste tous les dossiers. Sans SPECIAL-USE annonce, les attributs
+// \Sent, \Trash... manquent souvent : Usage devine alors d'apres le nom.
 func (c *Client) Dossiers() ([]Dossier, error) {
 	var out []Dossier
-	_, err := c.commande(`LIST "" "*"`, func(e []noeud) {
+	cmd := `LIST "" "*"`
+	if c.Capacite("SPECIAL-USE") {
+		cmd = `LIST "" "*" RETURN (SPECIAL-USE)`
+	}
+	_, err := c.commande(cmd, func(e []noeud) {
 		if len(e) < 4 || !strings.EqualFold(e[0].s, "LIST") {
 			return
 		}
 		d := Dossier{Nom: c.nomDossier(e[3].s)}
+		if e[2].genre != 'n' {
+			d.Separateur = e[2].s
+		}
 		for _, a := range e[1].l {
 			d.Attributs = append(d.Attributs, a.s)
 		}
@@ -328,30 +346,21 @@ func (c *Client) RechercherUID(critere string) ([]uint32, error) {
 	return uids, err
 }
 
-// RechercherGmail : recherche avec la syntaxe de Gmail (X-GM-RAW), ex.
-// "category:promotions".
-func (c *Client) RechercherGmail(requete string) ([]uint32, error) {
-	if !c.Capacite("X-GM-EXT-1") {
-		return nil, errors.New("extension Gmail X-GM-EXT-1 absente")
-	}
-	return c.RechercherUID("X-GM-RAW " + citer(requete))
-}
-
 // elementsFetch : ce qu'on lit de chaque message. BODY.PEEK ne marque pas le
 // message comme lu.
-const elementsFetch = "(UID RFC822.SIZE INTERNALDATE FLAGS X-GM-MSGID X-GM-THRID X-GM-LABELS BODYSTRUCTURE BODY.PEEK[HEADER.FIELDS (FROM SUBJECT TO CC)])"
+const elementsFetch = "(UID RFC822.SIZE INTERNALDATE FLAGS BODYSTRUCTURE BODY.PEEK[HEADER.FIELDS (FROM SUBJECT TO CC)])"
 
 // Recuperer lit les metadonnees des messages d'UID dans ensemble (syntaxe IMAP,
 // ex. "1:500" ou "3,7,9") et appelle rappel pour chacun.
 //
 // Le serveur peut glisser parmi les reponses des FETCH non sollicites (un
 // message marque lu ailleurs : « * 4 FETCH (UID 8 FLAGS (\Seen)) »). Seules
-// les reponses completes (UID, taille et X-GM-MSGID non nul) sont transmises :
+// les reponses completes (UID et taille) sont transmises :
 // une reponse partielle ecraserait le message en cache avec des champs vides.
 func (c *Client) Recuperer(ensemble string, rappel func(Message)) error {
 	_, err := c.commande("UID FETCH "+ensemble+" "+elementsFetch, func(e []noeud) {
 		if len(e) >= 3 && strings.EqualFold(e[1].s, "FETCH") && e[2].genre == 'l' && fetchComplet(e[2].l) {
-			if m := analyserFetch(e[2].l, c.utf8); m.UID != 0 && m.GmMsgID != 0 {
+			if m := analyserFetch(e[2].l, c.utf8); m.UID != 0 {
 				rappel(m)
 			}
 		}
@@ -361,7 +370,7 @@ func (c *Client) Recuperer(ensemble string, rappel func(Message)) error {
 
 // fetchComplet : la reponse porte les elements sans lesquels un message ne
 // peut pas etre enregistre.
-func fetchComplet(paires []noeud) bool { return porte(paires, "UID", "RFC822.SIZE", "X-GM-MSGID") }
+func fetchComplet(paires []noeud) bool { return porte(paires, "UID", "RFC822.SIZE") }
 
 // porte : la reponse FETCH contient chacun des elements cles.
 func porte(paires []noeud, cles ...string) bool {
@@ -377,18 +386,17 @@ func porte(paires []noeud, cles ...string) bool {
 	return vus == len(cles)
 }
 
-// Changements lit les drapeaux et libelles des messages modifies depuis le
-// compteur CONDSTORE depuis (HIGHESTMODSEQ d'une synchro precedente) et
-// appelle rappel pour chacun (Message partiel : UID, Lu, Libelles). Le dossier
-// doit avoir ete ouvert par Examiner avec CONDSTORE. Lecture seule : FETCH ne
-// lit que FLAGS et X-GM-LABELS.
+// Changements lit les drapeaux des messages modifies depuis le compteur
+// CONDSTORE depuis (HIGHESTMODSEQ d'une synchro precedente) et appelle rappel
+// pour chacun (Message partiel : UID, Lu). Le dossier doit avoir ete ouvert
+// par Examiner avec CONDSTORE. Lecture seule : FETCH ne lit que FLAGS.
 func (c *Client) Changements(depuis uint64, rappel func(Message)) error {
 	if !c.Capacite("CONDSTORE") {
 		return errors.New("extension CONDSTORE absente")
 	}
-	cmd := "UID FETCH 1:* (UID FLAGS X-GM-LABELS) (CHANGEDSINCE " + strconv.FormatUint(depuis, 10) + ")"
+	cmd := "UID FETCH 1:* (UID FLAGS) (CHANGEDSINCE " + strconv.FormatUint(depuis, 10) + ")"
 	_, err := c.commande(cmd, func(e []noeud) {
-		if len(e) >= 3 && strings.EqualFold(e[1].s, "FETCH") && e[2].genre == 'l' && porte(e[2].l, "UID", "FLAGS", "X-GM-LABELS") {
+		if len(e) >= 3 && strings.EqualFold(e[1].s, "FETCH") && e[2].genre == 'l' && porte(e[2].l, "UID", "FLAGS") {
 			if m := analyserFetch(e[2].l, c.utf8); m.UID != 0 {
 				rappel(m)
 			}
@@ -416,4 +424,43 @@ func Ensemble(uids []uint32) string {
 		i = j + 1
 	}
 	return b.String()
+}
+
+// Usages d'un dossier (attributs special-use, RFC 6154).
+const (
+	UsageCourant    = ""
+	UsageEnvoyes    = `\Sent`
+	UsageBrouillons = `\Drafts`
+	UsageCorbeille  = `\Trash`
+	UsageIndesir    = `\Junk`
+	UsageArchive    = `\Archive`
+	UsageTous       = `\All`
+)
+
+// nomsUsage : noms usuels des dossiers speciaux, pour les serveurs qui
+// n'annoncent pas SPECIAL-USE (comparaison sans casse, sur le dernier
+// segment du nom).
+var nomsUsage = map[string]string{
+	"sent": UsageEnvoyes, "sent items": UsageEnvoyes, "sent messages": UsageEnvoyes, "envoyes": UsageEnvoyes, "envoyés": UsageEnvoyes, "éléments envoyés": UsageEnvoyes,
+	"drafts": UsageBrouillons, "draft": UsageBrouillons, "brouillons": UsageBrouillons,
+	"trash": UsageCorbeille, "deleted items": UsageCorbeille, "deleted messages": UsageCorbeille, "corbeille": UsageCorbeille, "éléments supprimés": UsageCorbeille,
+	"junk": UsageIndesir, "spam": UsageIndesir, "junk e-mail": UsageIndesir, "indésirables": UsageIndesir, "pourriel": UsageIndesir,
+	"archive": UsageArchive, "archives": UsageArchive,
+}
+
+// Usage : usage special du dossier, d'apres ses attributs, ou a defaut
+// d'apres son nom ("" pour un dossier ordinaire).
+func (d Dossier) Usage() string {
+	for _, u := range []string{UsageEnvoyes, UsageBrouillons, UsageCorbeille, UsageIndesir, UsageArchive, UsageTous} {
+		if d.Special(u) {
+			return u
+		}
+	}
+	nom := d.Nom
+	if d.Separateur != "" {
+		if i := strings.LastIndex(nom, d.Separateur); i >= 0 {
+			nom = nom[i+len(d.Separateur):]
+		}
+	}
+	return nomsUsage[strings.ToLower(strings.TrimSpace(nom))]
 }

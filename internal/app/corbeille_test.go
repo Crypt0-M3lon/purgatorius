@@ -16,8 +16,8 @@ import (
 func TestMettreALaCorbeille(t *testing.T) {
 	b := &imaptest.Boite{UIDValidity: 3}
 	for i := uint32(1); i <= 4; i++ {
-		b.Messages = append(b.Messages, imaptest.Message{UID: i, GmMsgID: uint64(300 + i), Taille: 100 * int64(i), Date: time.Date(2024, 1, int(i), 0, 0, 0, 0, time.UTC),
-			Libelles: []string{`\Inbox`}, De: "a@x.example", Objet: "objet", ModSeq: 1})
+		b.Messages = append(b.Messages, imaptest.Message{UID: i, Taille: 100 * int64(i), Date: time.Date(2024, 1, int(i), 0, 0, 0, 0, time.UTC),
+			De: "a@x.example", Objet: "objet", ModSeq: 1})
 	}
 	a := NewApp()
 	a.connecterIMAP = func(ctx context.Context) (*imap.Client, error) { return b.Connecter(t), nil }
@@ -36,7 +36,7 @@ func TestMettreALaCorbeille(t *testing.T) {
 			}
 		}
 	}
-	cv, err := a.AjouterCompte(NouveauCompte{Nom: "Corbeille", Adresse: "corbeille@example.invalid", MotDePasse: "x"})
+	cv, err := a.AjouterCompte(NouveauCompte{Hote: "imap.example.invalid", Nom: "Corbeille", Adresse: "corbeille@example.invalid", MotDePasse: "x"})
 	if err != nil {
 		t.Fatal(err)
 	}

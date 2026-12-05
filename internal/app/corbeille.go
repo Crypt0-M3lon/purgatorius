@@ -29,9 +29,9 @@ type ResultatCorbeille struct {
 	Deplaces int    `json:"deplaces"`
 	Taille   int64  `json:"taille"`
 	Absents  int    `json:"absents"`
-	Ambigus  int    `json:"ambigus"`
-	Code     string `json:"code"`   // "" si reussi ; ecart, numerotation, corbeille_absente, en_cours ou un code de synchro
-	Detail   string `json:"detail"` // texte de l'erreur, jamais le mot de passe
+	Ambigus  int    `json:"ambigus"` // laisses au Purgatoire (dossier renumerote, message different)
+	Code     string `json:"code"`    // "" si reussi ; ecart, numerotation, corbeille_absente, en_cours ou un code de synchro
+	Detail   string `json:"detail"`  // texte de l'erreur, jamais le mot de passe
 }
 
 // MettreALaCorbeille met a la corbeille de Gmail tout le Purgatoire du
@@ -78,12 +78,12 @@ func (a *App) MettreALaCorbeille(id string, attendu int) ResultatCorbeille {
 	defer cc.Fermer()
 
 	debut := time.Now()
-	opt := synchro.Options{Adresse: c.Adresse, MotDePasse: mdp, Connecter: a.connecterIMAP}
+	opt := a.options(*c, mdp)
 	b, err := synchro.MettreALaCorbeille(a.contexte(), cc, opt, attendu, func(faits, total int) {
 		a.emettre(EvCorbeille, ProgressionCorbeille{Compte: id, Faits: faits, Total: total})
 	})
-	res := ResultatCorbeille{Deplaces: b.Deplaces, Taille: b.Taille, Absents: b.Absents, Ambigus: b.Ambigus}
-	log.Printf("corbeille %s : %d deplaces, %d deja partis, %d ambigus, en %v", id, b.Deplaces, b.Absents, b.Ambigus, time.Since(debut).Round(time.Millisecond))
+	res := ResultatCorbeille{Deplaces: b.Deplaces, Taille: b.Taille, Absents: b.Absents, Ambigus: b.Ecartes}
+	log.Printf("corbeille %s : %d deplaces, %d deja partis, %d ecartes, en %v", id, b.Deplaces, b.Absents, b.Ecartes, time.Since(debut).Round(time.Millisecond))
 	if err != nil {
 		res.Detail = err.Error()
 		switch {

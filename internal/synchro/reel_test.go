@@ -12,6 +12,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -20,7 +21,9 @@ import (
 	"github.com/louis49/purgatorius/internal/imap"
 )
 
-func lireEnv(t *testing.T) (string, string) {
+// lireEnv lit IMAP_HOTE, IMAP_PORT (facultatif), IMAP_IDENTIFIANT et
+// IMAP_MOT_DE_PASSE dans le .env a la racine du depot.
+func lireEnv(t *testing.T) Options {
 	t.Helper()
 	data, err := os.ReadFile(filepath.Join("..", "..", ".env"))
 	if err != nil {
@@ -32,17 +35,20 @@ func lireEnv(t *testing.T) (string, string) {
 			env[strings.TrimSpace(k)] = strings.Trim(strings.TrimSpace(v), `"'`)
 		}
 	}
-	return env["GMAIL_ADRESSE"], env["GMAIL_MOT_DE_PASSE_APP"]
+	port, _ := strconv.Atoi(env["IMAP_PORT"])
+	if env["IMAP_HOTE"] == "" {
+		t.Skip("IMAP_HOTE absent du .env")
+	}
+	return Options{Hote: env["IMAP_HOTE"], Port: port, Identifiant: env["IMAP_IDENTIFIANT"], MotDePasse: env["IMAP_MOT_DE_PASSE"]}
 }
 
 func TestSynchroReelle(t *testing.T) {
-	adresse, mdp := lireEnv(t)
+	opt := lireEnv(t)
 	c, err := cache.OuvrirChemin(filepath.Join(t.TempDir(), "cache.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer c.Fermer()
-	opt := Options{Adresse: adresse, MotDePasse: mdp}
 	journal := func(p Progression) {
 		if p.Etape != EtapeEntetes || p.Faits%10000 == 0 || p.Faits == p.Total {
 			t.Logf("%-10s %6d/%-6d deja %6d  %6.0f Mo  %5.0f msg/s  reste %v  annee %d",
@@ -77,40 +83,35 @@ func TestSynchroReelle(t *testing.T) {
 	t.Logf("relance : %d lus en %v", b2.Lus, b2.Duree.Round(time.Second))
 
 	r, _ = c.Resumer()
-	t.Logf("cache : %d messages, %.2f Go, %d expediteurs, %d domaines, %d fils, %s -> %s", r.Messages, float64(r.Taille)/1e9,
-		r.Expediteurs, r.Domaines, r.Fils, time.Unix(r.PremiereDate, 0).Format("2006-01"), time.Unix(r.DerniereDate, 0).Format("2006-01"))
+	t.Logf("cache : %d messages, %.2f Go, %d expediteurs, %d domaines, %d dossiers, %s -> %s", r.Messages, float64(r.Taille)/1e9,
+		r.Expediteurs, r.Domaines, r.Dossiers, time.Unix(r.PremiereDate, 0).Format("2006-01"), time.Unix(r.DerniereDate, 0).Format("2006-01"))
 	if r.Messages != b.Total || b2.Lus != 0 {
 		t.Fatalf("cache incoherent : %d en cache, %d sur le serveur, relance %d", r.Messages, b.Total, b2.Lus)
 	}
 }
 
-// Rattrapage CONDSTORE reel : Gmail accepte-t-il UID FETCH ... (CHANGEDSINCE)
-// sur une session EXAMINE ? Lecture seule, agregats seulement :
+// Rattrapage CONDSTORE reel, sur INBOX : le serveur accepte-t-il
+// UID FETCH ... (CHANGEDSINCE) sur une session EXAMINE ? Lecture seule,
+// agregats seulement :
 //
 //	go test -tags reel -run TestChangementsReels -v ./internal/synchro
 func TestChangementsReels(t *testing.T) {
-	adresse, mdp := lireEnv(t)
+	opt := lireEnv(t)
 	ctx, annuler := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer annuler()
-	cli, err := imap.Connecter(ctx, imap.HoteGmail)
+	cli, err := opt.connecter(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer cli.Fermer()
-	if err := cli.Authentifier(adresse, mdp); err != nil {
-		t.Fatal(err)
-	}
 	ds, err := cli.Dossiers()
 	if err != nil {
 		t.Fatal(err)
 	}
-	tous := ""
 	for _, d := range ds {
-		if d.Special(`\All`) {
-			tous = d.Nom
-		}
+		t.Logf("dossier %q usage %q attributs %v", d.Nom, d.Usage(), d.Attributs)
 	}
-	et, err := cli.Examiner(tous)
+	et, err := cli.Examiner("INBOX")
 	if err != nil || et.HighestModSeq == 0 {
 		t.Fatalf("EXAMINE (CONDSTORE) : %+v %v", et, err)
 	}

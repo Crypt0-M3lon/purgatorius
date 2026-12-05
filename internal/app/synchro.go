@@ -26,6 +26,7 @@ const (
 type Progression struct {
 	Compte          string  `json:"compte"`
 	Etape           string  `json:"etape"`
+	Dossier         string  `json:"dossier"`
 	Faits           int     `json:"faits"`
 	Total           int     `json:"total"`
 	DejaEnCache     int     `json:"dejaEnCache"`
@@ -93,8 +94,8 @@ func (a *App) LancerSynchro(id string) error {
 	a.synchros[id] = s
 	a.mu.Unlock()
 
-	adresse := c.Adresse
-	go a.synchroniser(ctx, s, id, adresse, mdp)
+	opt := a.options(*c, mdp)
+	go a.synchroniser(ctx, s, id, opt)
 	return nil
 }
 
@@ -126,7 +127,7 @@ func (a *App) arreterSynchro(id string, delai time.Duration) error {
 	}
 }
 
-func (a *App) synchroniser(ctx context.Context, s *enCours, id, adresse, mdp string) {
+func (a *App) synchroniser(ctx context.Context, s *enCours, id string, opt synchro.Options) {
 	defer func() {
 		a.mu.Lock()
 		delete(a.synchros, id)
@@ -164,8 +165,9 @@ func (a *App) synchroniser(ctx context.Context, s *enCours, id, adresse, mdp str
 		}
 		return err
 	}
-	b, err := synchro.Lancer(ctx, cc, synchro.Options{Adresse: adresse, MotDePasse: mdp, AvantVidage: avantVidage, Connecter: a.connecterIMAP}, func(p synchro.Progression) {
-		ev := Progression{Compte: id, Etape: p.Etape, Faits: p.Faits, Total: p.Total, DejaEnCache: p.DejaEnCache, Volume: p.Volume,
+	opt.AvantVidage = avantVidage
+	b, err := synchro.Lancer(ctx, cc, opt, func(p synchro.Progression) {
+		ev := Progression{Compte: id, Etape: p.Etape, Dossier: p.Dossier, Faits: p.Faits, Total: p.Total, DejaEnCache: p.DejaEnCache, Volume: p.Volume,
 			Debit: p.Debit, RestantSecondes: int(p.Restant.Seconds()), Annee: p.AnneeLaPlusVieille}
 		// Le rappel s'execute dans la goroutine de synchro, entre deux lots :
 		// la base n'est pas en cours d'ecriture.

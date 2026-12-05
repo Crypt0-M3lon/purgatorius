@@ -24,7 +24,7 @@ import { fmtDate, fmtNombre, fmtTaille } from '../format.js';
 const props = defineProps({ etat: { type: Object, required: true }, compte: { type: Object, required: true } });
 const emit = defineEmits(['choisir', 'ajouter', 'synchroniser', 'recharger']);
 
-const axes = ref(['domaine', 'expediteur']);
+const axes = ref(['dossier', 'domaine', 'expediteur']);
 const metrique = ref('taille');
 const boite = ref(''); // '' : tous ; 'recu' ; 'envoye'
 const lecture = ref(''); // '' : tous ; 'nonlu' ; 'lu'
@@ -243,7 +243,7 @@ async function annulerEnvoi() {
 }
 
 // Revue du Purgatoire : retrait de lignes ou de tout, annulation du dernier
-// retrait, et mise a la corbeille de Gmail de tout le Purgatoire.
+// retrait, et mise a la corbeille du serveur de tout le Purgatoire.
 const revue = ref(false);
 const retrait = ref(null); // dernier lot retire { uids, nombre, taille }
 
@@ -274,7 +274,7 @@ async function annulerRetrait() {
   } catch (e) { erreur.value = String(e); }
 }
 
-// Mise a la corbeille de Gmail de tout ce que la revue affiche (le nombre
+// Mise a la corbeille du serveur de tout ce que la revue affiche (le nombre
 // affiche est transmis : un Purgatoire qui a change n'est pas envoye). Les
 // messages partis sortent de la carte ; ce qui reste apres une interruption
 // est toujours au Purgatoire.

@@ -1,4 +1,4 @@
-// Package cache est la base SQLite locale d'un compte Gmail : les metadonnees
+// Package cache est la base SQLite locale d'un compte IMAP : les metadonnees
 // des messages (jamais leur corps), lues par IMAP. Une base par compte, sous
 // cache/comptes/<id>/cache.db : re-derivable par une synchro, donc dans cache/.
 //
@@ -195,9 +195,10 @@ func enPurgatoire(err error) bool {
 }
 
 // schemaPurgatoire : messages mis de cote avant la corbeille, designes par
-// X-GM-MSGID (stable, contrairement a l'UID).
+// leur identifiant stable (voir Ident) : l'identifiant local du cache change
+// quand le cache est recree, celui-ci non.
 const schemaPurgatoire = `CREATE TABLE IF NOT EXISTS purg.purgatoire (
-	gm_msgid INTEGER PRIMARY KEY,
+	ident    INTEGER PRIMARY KEY,
 	ajoute   INTEGER NOT NULL  -- secondes Unix
 )`
 
@@ -309,10 +310,18 @@ var migrations = []string{
 		cle    TEXT PRIMARY KEY,
 		valeur TEXT NOT NULL
 	);
+	-- uid : identifiant local du message dans ce cache (attribue par SQLite).
+	-- Sur le serveur, un message est designe par (dossier, uid_imap), valable
+	-- tant que l'UIDVALIDITY du dossier ne change pas ; ident en est la
+	-- forme stable (voir Ident), qui sert de cle au Purgatoire.
+	-- AUTOINCREMENT : un identifiant local n'est jamais reattribue, si bien
+	-- qu'un identifiant que l'interface garde apres une synchro ne peut pas
+	-- designer un autre message.
 	CREATE TABLE messages (
-		uid            INTEGER PRIMARY KEY,
-		gm_msgid       INTEGER NOT NULL,
-		gm_thrid       INTEGER NOT NULL,
+		uid            INTEGER PRIMARY KEY AUTOINCREMENT,
+		ident          INTEGER NOT NULL,
+		dossier        TEXT NOT NULL,
+		uid_imap       INTEGER NOT NULL,
 		taille         INTEGER NOT NULL,
 		date           INTEGER NOT NULL,   -- INTERNALDATE, secondes Unix
 		lu             INTEGER NOT NULL,
@@ -322,22 +331,18 @@ var migrations = []string{
 		domaine        TEXT NOT NULL,      -- domaine enregistrable (publicsuffix)
 		objet          TEXT NOT NULL,
 		objet_norm     TEXT NOT NULL,
-		categorie      TEXT NOT NULL DEFAULT 'principale',
 		pj_taille      INTEGER NOT NULL DEFAULT 0, -- taille encodee des vraies pieces jointes
 		objet_illisible INTEGER NOT NULL DEFAULT 0,
-		boite          TEXT NOT NULL DEFAULT 'recu', -- recu / envoye / brouillon (libelles \Sent, \Draft)
+		boite          TEXT NOT NULL DEFAULT 'recu', -- recu / envoye / brouillon (dossier \Sent, \Drafts, drapeau \Draft)
 		destinataire   TEXT NOT NULL DEFAULT ''      -- premier destinataire (To puis Cc)
 	);
-	CREATE INDEX messages_domaine    ON messages(domaine);
-	CREATE INDEX messages_expediteur ON messages(expediteur);
-	CREATE INDEX messages_date       ON messages(date);
-	CREATE INDEX messages_boite      ON messages(boite);
+	CREATE UNIQUE INDEX messages_place ON messages(dossier, uid_imap);
+	CREATE INDEX messages_ident        ON messages(ident);
+	CREATE INDEX messages_domaine      ON messages(domaine);
+	CREATE INDEX messages_expediteur   ON messages(expediteur);
+	CREATE INDEX messages_date         ON messages(date);
+	CREATE INDEX messages_boite        ON messages(boite);
 	CREATE INDEX messages_destinataire ON messages(destinataire);
-	CREATE TABLE libelles (
-		uid     INTEGER NOT NULL REFERENCES messages(uid) ON DELETE CASCADE,
-		libelle TEXT NOT NULL,
-		PRIMARY KEY (uid, libelle)
-	) WITHOUT ROWID;
 	CREATE TABLE pieces (
 		uid    INTEGER NOT NULL REFERENCES messages(uid) ON DELETE CASCADE,
 		rang   INTEGER NOT NULL,
@@ -351,8 +356,7 @@ var migrations = []string{
 		rang    INTEGER NOT NULL,
 		adresse TEXT NOT NULL,
 		PRIMARY KEY (uid, rang)
-	) WITHOUT ROWID;
-	CREATE INDEX messages_gm_msgid ON messages(gm_msgid);`,
+	) WITHOUT ROWID;`,
 }
 
 func (c *Cache) migrer() error {
